@@ -37,4 +37,8 @@
     <string name="updating">取得中 %1$dMB</string>
     <string name="update_again">もう一度更新</string>
     <string name="update_failed">更新できません: %1$s</string>
+    <string name="diagnosis">診断</string>
+    <string name="copy">コピー</string>
+    <string name="copied">コピーしました</string>
+    <string name="close">閉じる</string>
 </resources>

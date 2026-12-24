@@ -8,7 +8,7 @@
     <Button android:id="@+id/allow" android:layout_width="wrap_content" android:layout_height="56dp" android:layout_gravity="center" android:text="@string/open_settings" android:visibility="gone" />
     <Button android:id="@+id/fetch" android:layout_width="wrap_content" android:layout_height="56dp" android:layout_gravity="center" android:layout_marginTop="72dp" android:visibility="gone" />
     <LinearLayout android:id="@+id/bottom" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="16dp">
-        <TextView android:id="@+id/status" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:shadowColor="#000000" android:shadowRadius="6" android:textColor="#FFFFFF" android:textSize="11sp" />
+        <TextView android:id="@+id/status" android:layout_width="0dp" android:layout_height="wrap_content" android:minHeight="48dp" android:gravity="center_vertical" android:layout_weight="1" android:shadowColor="#000000" android:shadowRadius="6" android:textColor="#FFFFFF" android:textSize="11sp" />
         <Button android:id="@+id/update" android:layout_width="wrap_content" android:layout_height="48dp" android:textSize="13sp" android:visibility="gone" />
         <Button android:id="@+id/measure" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="48dp" android:shadowColor="#000000" android:shadowRadius="6" android:text="@string/open_measure" android:textSize="12sp" />
     </LinearLayout>

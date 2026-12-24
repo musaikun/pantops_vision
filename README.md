@@ -22,6 +22,11 @@
 物を見つけるのは [RF-DETR Nano](https://huggingface.co/litert-community/RF-DETR-Nano-LiteRT)、品目を見分けるのは [SigLIP 2 base](https://huggingface.co/litert-community/SigLIP2-base-patch16-224)（どちらも LiteRT 版・Apache 2.0）。アプリには入れず、最初に開いたとき1回だけ取ってきて（約242MB）、中身をハッシュで確かめる。
 写真でアプリの計算とモデルをつないで確かめるには `tools/check_model.py`。
 
+### 遅いとき
+
+画面の下の「認識 GPU・45ミリ秒」に触れると診断が出る。機種と、GPU を使えない理由が分かる。コピーできる（自動では送らない）。
+GPU は設定を変えて3通り試し、だめなら CPU で動く。
+
 ### 更新
 
 新しい版があると、画面の下に「0.4.1 に更新」と出る。押すと取ってきて入れる（約18MB。覚えた品目と認識モデルは残る）。

@@ -7,7 +7,7 @@ import com.google.ai.edge.litert.TensorBuffer
 import java.io.File
 
 /** モデル1つと、その入れ物 */
-private class Model(file: File, accelerator: Accelerator) : AutoCloseable {
+private class Model(file: File, how: How) : AutoCloseable {
     private val open = ArrayList<AutoCloseable>()
     private val model: CompiledModel
     private val inputs: List<TensorBuffer>
@@ -15,7 +15,7 @@ private class Model(file: File, accelerator: Accelerator) : AutoCloseable {
 
     init {
         try {
-            model = CompiledModel.create(file.path, CompiledModel.Options(accelerator)).also { open += it }
+            model = CompiledModel.create(file.path, how.options()).also { open += it }
             inputs = model.createInputBuffers().also { open += it }
             outputs = model.createOutputBuffers().also { open += it }
         } catch (e: Exception) {
@@ -36,38 +36,59 @@ private class Model(file: File, accelerator: Accelerator) : AutoCloseable {
     }
 }
 
-/** GPU で動かし、使えない・計算が壊れる機種では CPU に替える。作るのも使うのも同じスレッドで行う */
-abstract class OnDevice<T : AutoCloseable> : AutoCloseable {
-    protected abstract fun load(accelerator: Accelerator): T
+/** モデルの動かし方。速い順 */
+enum class How(val label: String) {
+    GPU("GPU"), GPU_FP32("GPU(FP32)"), GPU_GL("GPU(GL)"), CPU("CPU");
+
+    fun options(): CompiledModel.Options = when (this) {
+        CPU -> CompiledModel.Options(Accelerator.CPU)
+        GPU -> CompiledModel.Options(Accelerator.GPU)
+        // 半分の精度だと桁があふれて計算が壊れる機種がある
+        GPU_FP32 -> gpu(CompiledModel.GpuOptions(precision = CompiledModel.GpuOptions.Precision.FP32))
+        // OpenCL を使えない機種がある
+        GPU_GL -> gpu(CompiledModel.GpuOptions(backend = CompiledModel.GpuOptions.Backend.OPENGL))
+    }
+
+    private fun gpu(o: CompiledModel.GpuOptions) = CompiledModel.Options(Accelerator.GPU).apply { gpuOptions = o }
+}
+
+/** 動く方法が見つかるまで順に試す。作るのも使うのも同じスレッドで行う */
+abstract class OnDevice<T : AutoCloseable>(private val name: String, memo: Memo) : AutoCloseable {
+    protected abstract fun load(how: How): T
+    private val ladder = Ladder(name, How.entries.size, memo)
     private var engine: T? = null
-    var onGpu = true
-        private set
+    val how get() = How.entries[ladder.step]
 
     protected fun compute(body: (T) -> FloatArray): FloatArray {
-        if (onGpu) {
+        while (true) {
+            val first = engine == null
             try {
-                val out = body(engine ?: load(Accelerator.GPU).also { engine = it })
-                if (out.all { it.isFinite() }) return out
-                Log.w(TAG, "GPU の計算が壊れたので CPU に替える")
+                if (first) ladder.trying()
+                val out = body(engine ?: load(how).also { engine = it })
+                check(out.all { it.isFinite() }) { "計算が壊れた（NaN）" }
+                if (first) {
+                    ladder.worked()
+                    Report.add("$name: ${how.label} で動いた")
+                }
+                return out
             } catch (e: Exception) {
-                Log.w(TAG, "GPU を使えないので CPU に替える", e)
+                Log.w("OnDevice", "$name: ${how.label} を使えない", e)
+                Report.add("$name: ${how.label} を使えない: ${e.javaClass.simpleName} ${e.message}")
+                close()
+                if (ladder.isLast) { ladder.worked(); throw e }
+                ladder.failed()
             }
-            close()
-            onGpu = false
         }
-        return body(engine ?: load(Accelerator.CPU).also { engine = it })
     }
 
     override fun close() {
         engine?.close()
         engine = null
     }
-
-    private companion object { const val TAG = "OnDevice" }
 }
 
 /** 物の場所と大まかな種類を見つける */
-class Detector(private val models: Models) : OnDevice<Detector.Engine>() {
+class Detector(private val models: Models, memo: Memo) : OnDevice<Detector.Engine>("認識", memo) {
     private val input = FloatArray(3 * RfDetr.SIZE * RfDetr.SIZE)
 
     fun detect(frame: Frame): List<Detection> {
@@ -77,12 +98,12 @@ class Detector(private val models: Models) : OnDevice<Detector.Engine>() {
         return RfDetr.decode(out.copyOfRange(0, n), out.copyOfRange(n, out.size))
     }
 
-    override fun load(accelerator: Accelerator) = Engine(models, accelerator)
+    override fun load(how: How) = Engine(models, how)
 
-    class Engine(models: Models, accelerator: Accelerator) : AutoCloseable {
-        private val first = Model(models.file(Models.FIND_1), accelerator)
+    class Engine(models: Models, how: How) : AutoCloseable {
+        private val first = Model(models.file(Models.FIND_1), how)
         private val second = try {
-            Model(models.file(Models.FIND_2), accelerator)
+            Model(models.file(Models.FIND_2), how)
         } catch (e: Exception) {
             first.close()
             throw e
@@ -110,7 +131,7 @@ class Detector(private val models: Models) : OnDevice<Detector.Engine>() {
 }
 
 /** 物の見た目を数字の並びにする。同じ品目どうしは近い並びになる */
-class Embedder(private val models: Models) : OnDevice<AutoCloseable>() {
+class Embedder(private val models: Models, memo: Memo) : OnDevice<AutoCloseable>("見分け", memo) {
     private val input = FloatArray(3 * SIZE * SIZE)
 
     fun look(frame: Frame): FloatArray {
@@ -118,7 +139,7 @@ class Embedder(private val models: Models) : OnDevice<AutoCloseable>() {
         return unit(compute { (it as Model).run(input)[0] })
     }
 
-    override fun load(accelerator: Accelerator): AutoCloseable = Model(models.file(Models.TELL), accelerator)
+    override fun load(how: How): AutoCloseable = Model(models.file(Models.TELL), how)
 
     companion object {
         const val SIZE = 224

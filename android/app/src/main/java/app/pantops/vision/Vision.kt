@@ -3,6 +3,7 @@ package app.pantops.vision
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.content.edit
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -15,15 +16,24 @@ class Vision(
     context: Context, private val models: Models,
     private val onItems: (List<Shown>, Speed) -> Unit, private val onError: (Exception) -> Unit,
 ) {
-    data class Speed(val framesPerSecond: Int, val detectMs: Long, val lookMs: Long, val gpu: Boolean)
+    data class Speed(val framesPerSecond: Int, val detectMs: Long, val lookMs: Long, val how: String)
 
     private val cameraThread = Executors.newSingleThreadExecutor()
     private val worker = Executors.newSingleThreadExecutor()
     val camera: Executor get() = cameraThread
 
     @Volatile private var closed = false
-    private val detector = Detector(models)
-    private val embedder = Embedder(models)
+    private val memo = object : Memo {
+        // 版が変わったら覚え直す。直した版では GPU が使えるかもしれない
+        private val prefs = context.getSharedPreferences("how-${BuildConfig.VERSION_CODE}", Context.MODE_PRIVATE)
+        override fun get(key: String) = if (prefs.contains(key)) prefs.getInt(key, 0) else null
+        override fun set(key: String, value: Int?) {
+            // アプリごと落ちても残るように、すぐ書く
+            prefs.edit(commit = true) { if (value == null) remove(key) else putInt(key, value) }
+        }
+    }
+    private val detector = Detector(models, memo)
+    private val embedder = Embedder(models, memo)
     private val library = ItemLibrary(File(context.filesDir, "items.bin"))
     private val identities = Identities(library)
     private val tracker = Tracker()
@@ -94,7 +104,7 @@ class Vision(
             val name = identities.nameOf(t.id)
             Shown(t.id, name ?: t.label, name != null, t.box)
         }
-        onItems(items, Speed(frameTimes.size, detectMs, lookMs, detector.onGpu))
+        onItems(items, Speed(frameTimes.size, detectMs, lookMs, detector.how.label))
     }
 
     /** 触れた瞬間の見た目を取っておく。名前を入れている間にカメラが動いてもよい */

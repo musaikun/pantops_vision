@@ -1,0 +1,47 @@
+package app.pantops.vision
+
+/** 覚え書き。端末では SharedPreferences、テストではただの Map */
+interface Memo {
+    fun get(key: String): Int?
+    fun set(key: String, value: Int?)
+}
+
+/**
+ * 動かし方を、速い順に試す。うまくいった段は覚えておき、次に開いたときはそこから始める。
+ * GPU の部品はアプリごと落ちることがあるので、試す前に印を付け、
+ * 印が2回続けて残っていたらその段は飛ばす（1回なら、準備中に人が閉じただけかもしれない）
+ */
+class Ladder(private val name: String, private val steps: Int, private val memo: Memo) {
+    var step: Int
+        private set
+
+    init {
+        step = (memo.get("$name.step") ?: 0).coerceIn(0, steps - 1)
+        if ((memo.get("$name.trying") ?: 0) >= 2) {
+            Report.add("$name: 段$step の準備中に2回続けてアプリが終わったので飛ばす")
+            failed()
+        }
+    }
+
+    val isLast get() = step == steps - 1
+
+    fun trying() = memo.set("$name.trying", (memo.get("$name.trying") ?: 0) + 1)
+
+    fun worked() {
+        memo.set("$name.trying", null)
+        memo.set("$name.step", step)
+    }
+
+    fun failed() {
+        memo.set("$name.trying", null)
+        if (!isLast) step++
+        memo.set("$name.step", step)
+    }
+}
+
+/** 診断に出す記録 */
+object Report {
+    private val lines = ArrayList<String>()
+    @Synchronized fun add(s: String) { lines += s; if (lines.size > 60) lines.removeAt(0) }
+    @Synchronized fun text() = lines.joinToString("\n")
+}

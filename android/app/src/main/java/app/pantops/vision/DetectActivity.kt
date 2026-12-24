@@ -2,6 +2,8 @@ package app.pantops.vision
 
 import android.Manifest
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -86,6 +88,7 @@ class DetectActivity : ComponentActivity() {
         allow.setOnClickListener {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
         }
+        status.setOnClickListener { showDiagnosis() }
         findViewById<View>(R.id.measure).setOnClickListener { startActivity(Intent(this, StartActivity::class.java)) }
         if (!hasCamera()) askCamera.launch(Manifest.permission.CAMERA)
     }
@@ -151,6 +154,32 @@ class DetectActivity : ComponentActivity() {
                     fetch.visibility = View.VISIBLE
                     fetch.setOnClickListener { fetchModels(askFirst = false) }
                 }
+            }
+        }
+    }
+
+    /** 認識が遅い・動かないときに、理由を見てコピーできるようにする。自動では送らない */
+    private fun showDiagnosis() {
+        network.execute {
+            // アプリから読めるのは自分の記録だけ
+            val log = try {
+                Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "brief", "-t", "4000")).inputStream.bufferedReader().useLines { lines ->
+                    lines.filter { l -> LOG_WORDS.any { l.contains(it, ignoreCase = true) } && !l.contains("\tat ") }.toList().takeLast(60)
+                }.joinToString("\n") { it.take(300) }
+            } catch (e: Exception) {
+                "記録を読めない: ${e.message}"
+            }
+            val soc = if (Build.VERSION.SDK_INT >= 31) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}" else Build.HARDWARE
+            val text = "v${BuildConfig.VERSION_NAME}\n${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} / $soc\n" +
+                "${Report.text()}\n---\n$log"
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                AlertDialog.Builder(this).setTitle(R.string.diagnosis).setMessage(text)
+                    .setPositiveButton(R.string.copy) { _, _ ->
+                        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("診断", text))
+                        Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton(R.string.close, null).show()
             }
         }
     }
@@ -256,7 +285,7 @@ class DetectActivity : ComponentActivity() {
         counts.text = if (items.isEmpty()) getString(R.string.point_at)
         else countByName(items).joinToString("\n") { (name, n) -> getString(R.string.count_line, name, n) }
         status.text = progress ?: if (speed.detectMs == 0L) getString(R.string.preparing)
-        else getString(R.string.speed, speed.framesPerSecond, if (speed.gpu) "GPU" else "CPU", speed.detectMs, speed.lookMs, BuildConfig.VERSION_NAME)
+        else getString(R.string.speed, speed.framesPerSecond, speed.how, speed.detectMs, speed.lookMs, BuildConfig.VERSION_NAME)
     }
 
     /** 触れた物の品目名を聞く。教えた名前は、似た見た目の物すべてに付く */
@@ -314,5 +343,8 @@ class DetectActivity : ComponentActivity() {
         network.shutdownNow()
     }
 
-    private companion object { const val TAG = "DetectActivity" }
+    private companion object {
+        const val TAG = "DetectActivity"
+        val LOG_WORDS = listOf("litert", "tflite", "ml_drift", "opencl", "OnDevice")
+    }
 }
