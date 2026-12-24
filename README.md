@@ -1,9 +1,9 @@
 # pantops_vision
 
-棚の缶・瓶・箱をスマホのカメラで数え、人が確定した数を在庫サービスへ渡すアプリ。
-pantops とは別の製品で、Android と iPhone のネイティブ対応を目指す。今は **Android の段階A（位置の精度の検証）**。
+スマホのカメラで棚卸を進める、pantops の拡張機能（Pantops Vision）の設計と検証。
+今は **検証の段階**。製品のコードはまだ無い。
 
-- [要件定義](docs/requirements.md)
+- [調査・設計・技術選定](docs/design.md)
 - [検証計画](docs/verification-plan.md)
 
 ## 段階A のアプリ
