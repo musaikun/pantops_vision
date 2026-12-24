@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TrackerTest {
-    private fun shown(tracks: List<Track>) = tracks.map { Shown(it.id, it.label, false, it.box) }
+    private fun shown(tracks: List<Track>) = tracks.map { Shown(it.id, it.label, it.box) }
 
     private fun bottle(x: Float, score: Float = 0.8f, label: String = "瓶") =
         Detection(label, score, Box(x, 0.3f, x + 0.1f, 0.6f))

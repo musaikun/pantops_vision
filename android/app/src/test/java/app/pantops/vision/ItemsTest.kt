@@ -48,8 +48,8 @@ class ItemsTest {
         assertEquals("醤油", ids.nameOf(1))
     }
 
-    private fun item(id: Int, x: Float, y: Float, name: String = "醤油", known: Boolean = true) =
-        Shown(id, name, known, Box(x, y, x + 0.1f, y + 0.2f))
+    private fun item(id: Int, x: Float, y: Float, name: String? = "醤油") =
+        Shown(id, name, Box(x, y, x + 0.1f, y + 0.2f))
 
     @Test fun 隣り合う同じ品目は1つにまとめ_離れた物と違う物は分ける() {
         val items = listOf(item(1, 0.1f, 0.1f), item(2, 0.22f, 0.1f), item(3, 0.34f, 0.12f), item(4, 0.46f, 0.1f, "酢"), item(5, 0.8f, 0.7f))
@@ -57,8 +57,15 @@ class ItemsTest {
         assertEquals(listOf("醤油" to 4, "酢" to 1), countByName(items))
     }
 
-    @Test fun 教わった品目を先に並べる() {
-        val items = listOf(item(1, 0f, 0f, "瓶", false), item(2, 0.2f, 0f, "瓶", false), item(3, 0.5f, 0f))
-        assertEquals(listOf("醤油" to 1, "瓶" to 2), countByName(items))
+    @Test fun 名前の分からない物は_まとめず品目の個数にも入れない() {
+        val items = listOf(item(1, 0f, 0f, null), item(2, 0.11f, 0f, null), item(3, 0.5f, 0f))
+        assertEquals(listOf("醤油" to 1), groupNeighbours(items).map { it.name to it.members.size })
+        assertEquals(listOf("醤油" to 1), countByName(items))
+    }
+
+    @Test fun 迷って名前を出さないときも_近い品目は候補に出す() {
+        val l = library()
+        l.teach("醤油", soy); l.teach("減塩醤油", unit(floatArrayOf(1f, 0.02f, 0.1f))); l.teach("酢", vinegar)
+        assertEquals(listOf("醤油", "減塩醤油"), l.similar(soy))
     }
 }

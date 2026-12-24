@@ -10,18 +10,13 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.text.InputFilter
-import android.text.InputType
 import android.provider.Settings
 import android.util.Log
 import android.util.Size
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.ArrayAdapter
-import android.widget.AutoCompleteTextView
 import android.widget.Button
-import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -41,10 +36,12 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.min
 
-/** カメラに写った物の名前と個数を、その場で出す。確定の操作は無い。物に触れると品目名を教えられる */
+/** カメラに写った物の名前と個数を、その場で出す。確定の操作は無い。物に触れると品目を選べる */
 class DetectActivity : ComponentActivity() {
     private lateinit var counts: TextView
     private lateinit var status: TextView
@@ -54,6 +51,7 @@ class DetectActivity : ComponentActivity() {
     private lateinit var fetch: Button
     private lateinit var vision: Vision
     private lateinit var models: Models
+    private lateinit var catalog: Catalog
     private lateinit var updater: Updater
     private val network = Executors.newFixedThreadPool(2)
     private var progress: String? = null   // 取得の進み具合。あるあいだは下の行に出す
@@ -65,6 +63,10 @@ class DetectActivity : ComponentActivity() {
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) startCamera() else showNeedsCamera()
+    }
+
+    private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) confirmCatalog { readFile(uri) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -79,6 +81,7 @@ class DetectActivity : ComponentActivity() {
         update = findViewById(R.id.update)
         fetch = findViewById(R.id.fetch)
         models = Models(this)
+        catalog = Catalog(File(filesDir, "catalog.txt"))
         updater = Updater(this) { message -> updateFailed(message) }
         updater.start()
         vision = Vision(this, models, ::onItems) { e ->
@@ -89,6 +92,7 @@ class DetectActivity : ComponentActivity() {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
         }
         status.setOnClickListener { showDiagnosis() }
+        findViewById<View>(R.id.items).setOnClickListener { askCatalog() }
         findViewById<View>(R.id.measure).setOnClickListener { startActivity(Intent(this, StartActivity::class.java)) }
         if (!hasCamera()) askCamera.launch(Manifest.permission.CAMERA)
     }
@@ -282,13 +286,17 @@ class DetectActivity : ComponentActivity() {
 
     private fun onItems(items: List<Shown>, speed: Vision.Speed) = runOnUiThread {
         overlay.show(items)
+        val unknown = items.count { it.name == null }
         counts.text = if (items.isEmpty()) getString(R.string.point_at)
-        else countByName(items).joinToString("\n") { (name, n) -> getString(R.string.count_line, name, n) }
+        else (
+            countByName(items).map { (name, n) -> getString(R.string.count_line, name, n) } +
+                if (unknown > 0) listOf(getString(R.string.unknown, unknown)) else emptyList()
+            ).joinToString("\n")
         status.text = progress ?: if (speed.detectMs == 0L) getString(R.string.preparing)
         else getString(R.string.speed, speed.framesPerSecond, speed.how, speed.detectMs, speed.lookMs, BuildConfig.VERSION_NAME)
     }
 
-    /** 触れた物の品目名を聞く。教えた名前は、似た見た目の物すべてに付く */
+    /** 触れた物の品目を、一覧から選んでもらう。選んだ名前は、似た見た目の物すべてに付く */
     private fun askName(item: Shown) {
         if (asking) return
         if (!models.canTell) {
@@ -297,35 +305,72 @@ class DetectActivity : ComponentActivity() {
         }
         asking = true
         val look = PendingLook()
-        val input = AutoCompleteTextView(this).apply {
-            setText(if (item.known) item.name else "")
-            hint = getString(R.string.item_name)
-            threshold = 1
-            maxLines = 1
-            inputType = InputType.TYPE_CLASS_TEXT
-            filters = arrayOf(InputFilter.LengthFilter(60))
-        }
-        val pad = (20 * resources.displayMetrics.density).toInt()
-        val box = FrameLayout(this).apply { setPadding(pad, 0, pad, 0); addView(input) }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(getString(R.string.what_is_this, item.name))
-            .setView(box)
-            .setPositiveButton(R.string.teach) { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isNotEmpty()) look.whenReady { vision.teach(item.id, name, it) }
+        val picker = ItemPicker(this, item.name, catalog.names)
+        picker.show(
+            onPick = { name -> look.whenReady { vision.teach(item.id, name, it) } },
+            onForget = vision::forget, onLoad = ::askCatalog, onClosed = { asking = false },
+        )
+        vision.pick(item, names = { taught -> runOnUiThread { picker.addTaught(taught) } }) { v, similar ->
+            runOnUiThread {
+                if (v == null) Toast.makeText(this, R.string.cannot_learn, Toast.LENGTH_LONG).show()
+                else { look.set(v); picker.setSimilar(similar) }
             }
-            .setNegativeButton(R.string.cancel, null)
-            .apply { if (item.known) setNeutralButton(R.string.forget) { _, _ -> vision.forget(item.name) } }
-            .setOnDismissListener { asking = false }
-            .create()
-        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-        dialog.show()
-        input.requestFocus()
-        vision.pick(item, ready = { v ->
-            runOnUiThread { if (v != null) look.set(v) else Toast.makeText(this, R.string.cannot_learn, Toast.LENGTH_LONG).show() }
-        }) { names ->
-            runOnUiThread { input.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, names)) }
         }
+    }
+
+    /** 品目の一覧を読み込む。pantops の棚卸CSVか、コピーした一覧 */
+    private fun askCatalog() {
+        val n = catalog.names.size
+        AlertDialog.Builder(this)
+            .setTitle(if (n == 0) getString(R.string.no_items) else getString(R.string.items_loaded, n))
+            .setMessage(R.string.items_how)
+            .setPositiveButton(R.string.open_file) { _, _ -> openFile.launch(arrayOf("*/*")) }
+            .setNeutralButton(R.string.paste) { _, _ ->
+                val clip = getSystemService(ClipboardManager::class.java).primaryClip
+                confirmCatalog { clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty() }
+            }
+            .setNegativeButton(R.string.close, null).show()
+    }
+
+    /** 違うファイルで上書きしないように、中身を見せてから入れ替える */
+    private fun confirmCatalog(read: () -> String) = network.execute {
+        val result = runCatching { parseItemNames(read()) }
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            val names = result.getOrDefault(emptyList())
+            val dialog = AlertDialog.Builder(this)
+            if (names.isEmpty()) {
+                val why = result.exceptionOrNull()?.also { Log.w(TAG, "一覧を読めない", it) }?.message
+                dialog.setMessage(why ?: getString(R.string.no_items_found)).setPositiveButton(R.string.close, null).show()
+                return@runOnUiThread
+            }
+            val head = names.take(8).joinToString("\n") + if (names.size > 8) "\n…" else ""
+            dialog.setTitle(getString(R.string.use_items, names.size)).setMessage(head)
+                .setPositiveButton(R.string.use) { _, _ ->
+                    try {
+                        catalog.replace(names)
+                        Toast.makeText(this, getString(R.string.items_loaded, names.size), Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(this, e.message, Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setNegativeButton(R.string.cancel, null).show()
+        }
+    }
+
+    private fun readFile(uri: Uri): String {
+        val bytes = contentResolver.openInputStream(uri)?.use { s ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = s.read(buffer)
+                if (n < 0) break
+                out.write(buffer, 0, n)
+                require(out.size() <= MAX_FILE) { getString(R.string.file_too_big) }
+            }
+            out.toByteArray()
+        }
+        return decodeText(bytes ?: ByteArray(0))
     }
 
     /** 名前を入れ終わるのと、見た目を読み終わるのと、どちらが先でもよいようにする（画面のスレッドだけで使う） */
@@ -345,6 +390,7 @@ class DetectActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "DetectActivity"
+        const val MAX_FILE = 5_000_000
         val LOG_WORDS = listOf("litert", "tflite", "ml_drift", "opencl", "OnDevice")
     }
 }

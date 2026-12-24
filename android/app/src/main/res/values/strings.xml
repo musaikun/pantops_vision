@@ -21,9 +21,8 @@
     <string name="camera_failed">カメラを開けません: %1$s</string>
     <string name="detect_failed">認識できません: %1$s</string>
     <string name="open_measure">位置の測定</string>
-    <string name="what_is_this">この「%1$s」の品目名</string>
+    <string name="what_is_this">これは何ですか</string>
     <string name="item_name">例: 醤油 1L</string>
-    <string name="teach">覚える</string>
     <string name="forget">この品目を忘れる</string>
     <string name="cancel">やめる</string>
     <string name="cannot_learn">この端末では品目を覚えられません</string>
@@ -41,4 +40,20 @@
     <string name="copy">コピー</string>
     <string name="copied">コピーしました</string>
     <string name="close">閉じる</string>
+    <string name="now_named">今の名前: %1$s</string>
+    <string name="unknown">名前がまだの物　%1$d</string>
+    <string name="search_items">品目を探す</string>
+    <string name="similar_item">近い: %1$s</string>
+    <string name="new_item">「%1$s」を新しく使う</string>
+    <string name="items">品目</string>
+    <string name="load_items">一覧を読み込む</string>
+    <string name="no_items">品目の一覧はまだありません</string>
+    <string name="items_loaded">品目の一覧 %1$d件</string>
+    <string name="items_how">pantops の棚卸で書き出した CSV を開くか、品目名を1行に1つずつコピーして貼り付けます。\n\n使うのは品目名だけです。端末の外には送りません。入れ替えても、覚えた見た目は残ります。</string>
+    <string name="open_file">ファイルを開く</string>
+    <string name="paste">貼り付け</string>
+    <string name="no_items_found">品目名が見つかりません</string>
+    <string name="use_items">%1$d件の品目を使う</string>
+    <string name="use">これを使う</string>
+    <string name="file_too_big">ファイルが大きすぎます</string>
 </resources>

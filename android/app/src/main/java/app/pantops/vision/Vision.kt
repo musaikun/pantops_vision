@@ -100,20 +100,20 @@ class Vision(
     }
 
     private fun publish() {
-        val items = tracker.shown.map { t ->
-            val name = identities.nameOf(t.id)
-            Shown(t.id, name ?: t.label, name != null, t.box)
-        }
+        val items = tracker.shown.map { t -> Shown(t.id, identities.nameOf(t.id), t.box) }
         onItems(items, Speed(frameTimes.size, detectMs, lookMs, detector.how.label))
     }
 
     /** 触れた瞬間の見た目を取っておく。名前を入れている間にカメラが動いてもよい */
-    fun pick(item: Shown, ready: (FloatArray?) -> Unit, names: (List<String>) -> Unit) = onCamera {
+    fun pick(item: Shown, names: (List<String>) -> Unit, ready: (look: FloatArray?, similar: List<String>) -> Unit) = onCamera {
         names(library.names)
         val f = last ?: return@onCamera
         val box = tracker.shown.firstOrNull { it.id == item.id }?.box ?: item.box
         val copy = f.copyInto(ByteArray(f.px.size)).part(box)
-        onWorker { ready(look(copy)) }
+        onWorker {
+            val look = look(copy)
+            onCamera { ready(look, look?.let(library::similar).orEmpty()) }
+        }
     }
 
     fun teach(id: Int, name: String, look: FloatArray) = onCamera {

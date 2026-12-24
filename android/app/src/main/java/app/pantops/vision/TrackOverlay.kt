@@ -9,8 +9,9 @@ import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.hypot
 
-/** とらえている物の枠と名前。同じ物が並んでいたら1つに囲んで個数を付ける。枠の位置はこの画面に対する割合 */
+/** とらえている物の枠と品目名。名前の分からない物は点だけにする。同じ物が並んでいたら1つに囲んで個数を付ける。枠の位置はこの画面に対する割合 */
 class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     private var items = listOf<Shown>()
     private var groups = listOf<Group>()
@@ -35,6 +36,13 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
     }
 
     override fun onDraw(canvas: Canvas) {
+        for (i in items) if (i.name == null) {
+            val x = (i.box.left + i.box.right) / 2 * width; val y = (i.box.top + i.box.bottom) / 2 * height
+            fill.color = 0x66000000
+            canvas.drawCircle(x, y, 9 * dp, fill)
+            fill.color = Color.WHITE
+            canvas.drawCircle(x, y, 6 * dp, fill)
+        }
         for (g in groups) {
             line.color = colorOf(g)
             if (g.members.size > 1) {
@@ -67,14 +75,16 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
     @SuppressLint("ClickableViewAccessibility")   // 動く物を選ぶ操作なので、押した位置が要る
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val x = e.x / width; val y = e.y / height
+        fun away(b: Box) = hypot((x - (b.left + b.right) / 2) * width, (y - (b.top + b.bottom) / 2) * height)
         val hit = items.filter { x in it.box.left..it.box.right && y in it.box.top..it.box.bottom }.minByOrNull { it.box.area }
+            // 小さな物は指で押しにくいので、点の近くでもよい
+            ?: items.minByOrNull { away(it.box) }?.takeIf { away(it.box) < 28 * dp }
         // 枠は動くので、指を離したときではなく触れたときの物を選ぶ
         if (e.actionMasked == MotionEvent.ACTION_DOWN && hit != null) onPick(hit)
         return true
     }
 
-    /** 教わった品目は色つき、まだの物は白 */
-    private fun colorOf(g: Group) = if (g.known) COLORS[Math.floorMod(g.name.hashCode(), COLORS.size)] else Color.WHITE
+    private fun colorOf(g: Group) = COLORS[Math.floorMod(g.name.hashCode(), COLORS.size)]
 
     private companion object {
         val COLORS = intArrayOf(0xFF4DD0E1.toInt(), 0xFFFFD54F.toInt(), 0xFFAED581.toInt(), 0xFFFF8A65.toInt(), 0xFFCE93D8.toInt(), 0xFF90CAF9.toInt())

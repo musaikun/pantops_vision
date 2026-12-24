@@ -33,12 +33,17 @@ class ItemLibrary(private val file: File) {
 
     /** 十分に似ていて、2番目の品目とも差があるときだけ名前を返す。迷ったら言わない */
     fun match(look: FloatArray): String? {
-        val best = samples.groupBy({ it.first }, { dot(it.second, look) }).mapValues { it.value.max() }
-            .toList().sortedByDescending { it.second }
+        val best = ranked(look)
         val top = best.firstOrNull() ?: return null
         val second = best.getOrNull(1)?.second ?: 0f
         return top.first.takeIf { top.second >= SIMILAR && top.second - second >= MARGIN }
     }
+
+    /** 見た目が近い品目。近い順に少しだけ */
+    fun similar(look: FloatArray) = ranked(look).filter { it.second >= MAYBE }.take(3).map { it.first }
+
+    private fun ranked(look: FloatArray) =
+        samples.groupBy({ it.first }, { dot(it.second, look) }).mapValues { it.value.max() }.toList().sortedByDescending { it.second }
 
     private fun save() {
         val tmp = File(file.path + ".tmp")
@@ -59,6 +64,8 @@ class ItemLibrary(private val file: File) {
         // 似た包装31品目の写真で、違う品目どうしの95%が 0.81 より下だった（docs/design.md）
         const val SIMILAR = 0.82f
         const val MARGIN = 0.02f
+        /** 候補として見せるだけの下限 */
+        const val MAYBE = 0.7f
         const val MAX_SAMPLES = 12
     }
 }
@@ -99,16 +106,16 @@ fun unit(v: FloatArray): FloatArray {
     return FloatArray(v.size) { v[it] / n }
 }
 
-/** 画面に出す1つの物。name は品目名、教わっていなければ大まかな種類 */
-data class Shown(val id: Int, val name: String, val known: Boolean, val box: Box)
+/** 画面に出す1つの物。name は品目名。まだ分からなければ null */
+data class Shown(val id: Int, val name: String?, val box: Box)
 
-data class Group(val name: String, val known: Boolean, val members: List<Box>) {
+data class Group(val name: String, val members: List<Box>) {
     val box = Box(members.minOf { it.left }, members.minOf { it.top }, members.maxOf { it.right }, members.maxOf { it.bottom })
 }
 
-/** 同じ名前で隣り合う物を、1つのまとまりにする */
+/** 同じ名前で隣り合う物を、1つのまとまりにする。名前の分からない物は入れない */
 fun groupNeighbours(items: List<Shown>): List<Group> {
-    val left = items.toMutableList()
+    val left = items.filter { it.name != null }.toMutableList()
     val out = ArrayList<Group>()
     while (left.isNotEmpty()) {
         val group = arrayListOf(left.removeAt(0))
@@ -117,7 +124,7 @@ fun groupNeighbours(items: List<Shown>): List<Group> {
             val near = left.filter { it.name == group[i].name && neighbours(it.box, group[i].box) }
             left.removeAll(near.toSet()); group += near; i++
         }
-        out += Group(group[0].name, group[0].known, group.map { it.box })
+        out += Group(group[0].name!!, group.map { it.box })
     }
     return out
 }
@@ -132,8 +139,7 @@ private fun neighbours(a: Box, b: Box): Boolean {
         along(a.top, a.bottom, b.top, b.bottom, a.left, a.right, b.left, b.right)
 }
 
-/** 名前ごとの個数。教わった品目が先、その中は多い順 */
+/** 品目ごとの個数。多い順。名前の分からない物は入れない */
 fun countByName(items: List<Shown>): List<Pair<String, Int>> =
-    items.groupBy { it.name }.values
-        .sortedWith(compareByDescending<List<Shown>> { it[0].known }.thenByDescending { it.size }.thenBy { it[0].name })
-        .map { it[0].name to it.size }
+    items.mapNotNull { it.name }.groupingBy { it }.eachCount().toList()
+        .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
