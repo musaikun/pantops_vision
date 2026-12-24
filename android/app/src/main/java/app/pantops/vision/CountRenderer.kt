@@ -1,11 +1,14 @@
 package app.pantops.vision
 
+import android.graphics.Bitmap
 import android.media.Image
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import com.google.ar.core.Anchor
 import com.google.ar.core.Camera
 import com.google.ar.core.Coordinates2d
@@ -21,6 +24,8 @@ import com.google.ar.core.exceptions.NotYetAvailableException
 import com.google.ar.core.exceptions.ResourceExhaustedException
 import com.google.ar.core.exceptions.DeadlineExceededException
 import com.google.ar.core.exceptions.SessionPausedException
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.abs
@@ -61,6 +66,8 @@ class CountRenderer(
     private var u = ByteArray(0)
     private var v = ByteArray(0)
     private val corners = FloatArray(6)
+    private var raw: Yuv? = null   // このコマの元の映像。切り抜きに使う
+    private var photographed = false
 
     /** 認識の結果。GL のスレッドで呼ばれる */
     fun onItems(items: List<Shown>) { this.items = items }
@@ -114,7 +121,7 @@ class CountRenderer(
         } catch (_: DeadlineExceededException) { return false }
         val f = image.use {
             frame.transformCoordinates2d(Coordinates2d.VIEW_NORMALIZED, floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f), Coordinates2d.IMAGE_PIXELS, corners)
-            upright(read(it), corners, pixels)
+            upright(read(it).also { img -> raw = img }, corners, pixels, LOOK_SHORT)
         }
         pixels = f.px
         vision().onFrame(f)
@@ -136,6 +143,7 @@ class CountRenderer(
         val tracking = camera.trackingState == TrackingState.TRACKING
         val now = items
         shelf.visible(now.mapTo(HashSet()) { it.id })
+        photographed = false
         if (tracking && now.isNotEmpty()) {
             // 全部を毎コマ測ると重いので、順番に少しずつ
             repeat(min(PER_FRAME, now.size)) { measure(s, frame, camera, now[turn++ % now.size]) }
@@ -175,6 +183,25 @@ class CountRenderer(
         if (a.trackingState != TrackingState.TRACKING) return
         val toShelf = a.pose.inverse()
         shelf.add(Sighting(item.id, vec(toShelf.transformPoint(center)), vec(toShelf.rotateVector(ray)), w, h, item.name, vision().lookOf(item.id)))
+        shelf.spotOf(item.id)?.let { photograph(it, b, level(vec(toShelf.rotateVector(ray)))) }
+    }
+
+    /** 前よりきれいに写っていたら、写真を入れ替える。重いので1コマに1つだけ */
+    private fun photograph(spot: Spot, box: Box, facing: Vec3) {
+        val now = SystemClock.elapsedRealtime()
+        val img = raw
+        if (photographed || img == null || spot.ignored || now - spot.photoTriedMs < PHOTO_EVERY_MS) return
+        photographed = true
+        spot.photoTriedMs = now
+        val f = upright(img, cornersOf(box, corners), ByteArray(0), PHOTO_SHORT)
+        val q = quality(f)
+        if (q < (spot.photo?.quality ?: 0f) * 1.15f) return
+        val full = createBitmap(f.width, f.height)
+        full.copyPixelsFromBuffer(ByteBuffer.wrap(f.px))
+        val k = min(1f, THUMB / max(f.width, f.height))
+        val thumb = full.scale(max(1, (f.width * k).toInt()), max(1, (f.height * k).toInt()))
+        val jpeg = ByteArrayOutputStream().also { full.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        spot.photo = Photo(jpeg, thumb, f.width, f.height, q, facing)
     }
 
     /** 数えたけれど、今は認識が途切れている物。その場所に、覚えた大きさの枠を出す */
@@ -222,7 +249,7 @@ class CountRenderer(
         }
         val eye = toShelf?.transformPoint(camera.pose.translation) ?: FloatArray(3)
         val forward = camera.pose.zAxis.let { z -> floatArrayOf(-z[0], -z[1], -z[2]) }.let { toShelf?.rotateVector(it) ?: it }
-        val things = if (toShelf == null) emptyList() else shelf.spots.map { Thing(it.at, it.name, it.ignored) }
+        val things = if (toShelf == null) emptyList() else shelf.spots.map { Thing(it.at, it.width, it.height, it.photo?.facing ?: it.facing, it.name, it.ignored, it.photo?.thumb) }
         return MapState(specks.toFloatArray(), things, space.points, vec(eye), vec(forward))
     }
 
@@ -236,5 +263,9 @@ class CountRenderer(
         const val EDGE = 0.01f
         const val MAX_DISTANCE = 3f
         const val SLOW_MS = 25L
+        const val LOOK_SHORT = 720
+        const val PHOTO_SHORT = 600
+        const val PHOTO_EVERY_MS = 400L
+        const val THUMB = 160f
     }
 }

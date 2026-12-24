@@ -1,6 +1,7 @@
 package app.pantops.vision
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UprightTest {
@@ -18,6 +19,23 @@ class UprightTest {
     @Test fun 画面に見えていない端は切る() {
         val f = upright(img, floatArrayOf(1f, 0f, 3f, 0f, 1f, 2f), ByteArray(0))
         assertEquals(listOf(listOf(10, 20), listOf(50, 60)), lights(f))
+    }
+
+    @Test fun 大きすぎる映像は縮める() {
+        val f = upright(img, floatArrayOf(0f, 0f, 4f, 0f, 0f, 2f), ByteArray(0), maxShort = 1)
+        assertEquals(2 to 1, f.width to f.height)
+    }
+
+    @Test fun 枠の場所を元の映像の位置に直す() {
+        // 画面の右が映像の上、画面の下が映像の右
+        val c = cornersOf(Box(0.25f, 0.5f, 0.75f, 0.75f), floatArrayOf(0f, 100f, 0f, 0f, 200f, 100f))
+        listOf(97f, 78f, 97f, 22f, 153f, 78f).forEachIndexed { i, want -> assertEquals(want, c[i], 0.01f) }
+    }
+
+    @Test fun くっきりした写真と大きい写真を選ぶ() {
+        fun photo(side: Int, low: Int, high: Int) = Frame(ByteArray(side * side * 4) { i -> (if (i / 4 % side / 2 % 2 == 0) low else high).toByte() }, side * 4, 0, 0, side, side)
+        assertTrue(quality(photo(40, 0, 120)) > quality(photo(40, 50, 70)))
+        assertTrue(quality(photo(60, 0, 120)) > quality(photo(40, 0, 120)))
     }
 
     @Test fun 色を戻す() {

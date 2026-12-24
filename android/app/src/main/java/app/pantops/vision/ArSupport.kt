@@ -28,10 +28,10 @@ fun openArSession(activity: Activity, ask: Boolean): Session? {
 
 val Session.hasDepth get() = isDepthModeSupported(Config.DepthMode.AUTOMATIC)
 
-/** 認識に使う映像を 1280×720 に近づける。初めの設定は 640×480 で、小さな物が見えにくい。始める前に呼ぶ */
+/** 映像を 1920×1080 に近づける。初めの設定は 640×480 で、ラベルが読めない。始める前に呼ぶ */
 fun Session.useSharperImages() {
     val filter = CameraConfigFilter(this).setTargetFps(EnumSet.of(CameraConfig.TargetFps.TARGET_FPS_30))
-    getSupportedCameraConfigs(filter).minByOrNull { abs(it.imageSize.width * it.imageSize.height - 1280 * 720) }?.let { cameraConfig = it }
+    getSupportedCameraConfigs(filter).minByOrNull { abs(it.imageSize.width * it.imageSize.height - 1920 * 1080) }?.let { cameraConfig = it }
 }
 
 fun reasonText(r: TrackingFailureReason): String = when (r) {

@@ -2,6 +2,7 @@ package app.pantops.vision
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.graphics.BitmapFactory
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
@@ -10,6 +11,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 
@@ -20,6 +22,7 @@ class ItemPicker(private val activity: Activity, private val current: String?, c
     private var rows = listOf<String>()   // 画面の行と同じ並びの品目名
     private val search = EditText(activity)
     private val list = ListView(activity)
+    private val photo = ImageView(activity).apply { visibility = View.GONE }
     private val adapter = ArrayAdapter<String>(activity, android.R.layout.simple_list_item_1)
 
     fun show(
@@ -39,6 +42,7 @@ class ItemPicker(private val activity: Activity, private val current: String?, c
         val box = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((20 * dp).toInt(), 0, (20 * dp).toInt(), 0)
+            addView(photo)
             addView(search)
             addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (300 * dp).toInt(), 1f))
         }
@@ -61,6 +65,15 @@ class ItemPicker(private val activity: Activity, private val current: String?, c
         refresh()
         dialog.show()
         if (names.isEmpty()) search.requestFocus()
+    }
+
+    /** 残してある一番きれいな写真。ラベルが読めるかを目で確かめられる */
+    fun setPhoto(p: Photo) {
+        val bitmap = BitmapFactory.decodeByteArray(p.jpeg, 0, p.jpeg.size) ?: return
+        photo.setImageBitmap(bitmap)
+        photo.contentDescription = activity.getString(R.string.photo_size, p.width, p.height)
+        photo.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (160 * activity.resources.displayMetrics.density).toInt())
+        photo.visibility = View.VISIBLE
     }
 
     /** 一覧に無くても、前に教えた名前は選べる */

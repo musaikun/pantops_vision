@@ -193,6 +193,7 @@ class CountActivity : VisionActivity() {
             },
             onLoad = ::askCatalog, onClosed = { asking = false },
         )
+        if (spot != null) gl.queueEvent { renderer.spotFor(spot)?.photo?.let { p -> runOnUiThread { picker.setPhoto(p) } } }
         vision.pick(item, names = { taught -> runOnUiThread { picker.addTaught(taught) } }) { v, similar ->
             // 認識が途切れている物は、今そこに写っている物と限らないので、今の見た目は使わない
             if (item.id > 0) runOnUiThread { if (v != null) { look.set(v); picker.setSimilar(similar) } }

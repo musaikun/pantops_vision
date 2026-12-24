@@ -38,7 +38,7 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
     }
 
     override fun onDraw(canvas: Canvas) {
-        fill.color = 0xB3FFFF00.toInt()
+        fill.color = 0xB300E676.toInt()
         for (k in 0 until specks.size / 2) canvas.drawCircle(specks[2 * k] * width, specks[2 * k + 1] * height, 2 * dp, fill)
         for (i in items) if (i.name == null || !i.state.counted) {
             val x = (i.box.left + i.box.right) / 2 * width; val y = (i.box.top + i.box.bottom) / 2 * height

@@ -1,5 +1,7 @@
 package app.pantops.vision
 
+import android.graphics.Bitmap
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -11,6 +13,9 @@ class Sighting(
     val size get() = minOf(width, height)
 }
 
+/** 物の写真。[jpeg] は元の細かさ、[thumb] は地図に貼る小さい物、[facing] は撮った向き（水平） */
+class Photo(val jpeg: ByteArray, val thumb: Bitmap, val width: Int, val height: Int, val quality: Float, val facing: Vec3)
+
 /** 棚の上の1つの物。同じ場所に戻ってきたら、同じ物として扱う */
 class Spot(val id: Int, var at: Vec3, var width: Float, var height: Float) {
     val size get() = minOf(width, height)
@@ -19,6 +24,11 @@ class Spot(val id: Int, var at: Vec3, var width: Float, var height: Float) {
     var chosen = false
     var ignored = false
     var look: FloatArray? = null
+    /** 今までで一番きれいに写った1枚 */
+    var photo: Photo? = null
+    var photoTriedMs = 0L
+    /** 最初に見た向き */
+    var facing = Vec3(0f, 0f, -1f)
     internal var times = 0
     internal val votes = HashMap<String, Int>()
 }
@@ -74,6 +84,7 @@ class Shelf {
         // 1つの物に枠が2つ付いた。もう数えてあるので足さない
         if (all.values.any { it.id in taken && it.at.distanceTo(s.at) < reach(it, s) }) return
         val spot = Spot(nextId++, s.at, s.width, s.height)
+        spot.facing = level(s.ray)
         all[spot.id] = spot
         bound[track] = spot.id
         refresh(spot, s)
@@ -131,4 +142,10 @@ class Shelf {
         /** 場所を決めるまでに測る回数 */
         const val SAMPLES = 5
     }
+}
+
+/** 傾きを除いた水平の向き */
+fun level(v: Vec3): Vec3 {
+    val n = hypot(v.x, v.z)
+    return if (n < 0.01f) Vec3(0f, 0f, -1f) else Vec3(v.x / n, 0f, v.z / n)
 }

@@ -67,6 +67,6 @@
     <string name="no_ar">AR を使えないので、今写っている物だけを数えます</string>
     <string name="show_map">裏側の地図を表示</string>
     <string name="hide_map">裏側の地図を隠す</string>
-    <string name="map_front">正面・幅%1$.1fm</string>
-    <string name="map_top">上から・幅%1$.1fm</string>
+    <string name="map_hint">なぞって回す・2本指で拡大・触れると戻る</string>
+    <string name="photo_size">残した写真 %1$d×%2$d</string>
 </resources>

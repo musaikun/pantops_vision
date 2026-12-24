@@ -1,7 +1,9 @@
 package app.pantops.vision
 
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /** カメラの生の映像（明るさと色が別々）。ARCore はこの形で、横向きのまま渡してくる */
 class Yuv(
@@ -11,12 +13,14 @@ class Yuv(
 
 /**
  * 画面に見えている範囲だけを、画面の向きの RGBA にする。
- * [corners] は画面の左上・右上・左下が、元の映像のどこに当たるか（画素。x, y の順）
+ * 短い辺が [maxShort] を超えるときは縮める。[corners] は画面の左上・右上・左下が、元の映像のどこに当たるか（画素。x, y の順）
  */
-fun upright(img: Yuv, corners: FloatArray, buffer: ByteArray): Frame {
+fun upright(img: Yuv, corners: FloatArray, buffer: ByteArray, maxShort: Int = MAX_SIDE): Frame {
     val ax = corners[2] - corners[0]; val ay = corners[3] - corners[1]
     val bx = corners[4] - corners[0]; val by = corners[5] - corners[1]
-    val w = hypot(ax, ay).toInt().coerceIn(1, MAX_SIDE); val h = hypot(bx, by).toInt().coerceIn(1, MAX_SIDE)
+    val fullW = hypot(ax, ay); val fullH = hypot(bx, by)
+    val shrink = min(1f, maxShort / min(fullW, fullH).coerceAtLeast(1f))
+    val w = (fullW * shrink).toInt().coerceIn(1, MAX_SIDE); val h = (fullH * shrink).toInt().coerceIn(1, MAX_SIDE)
     val need = w * h * 4
     val out = if (buffer.size == need) buffer else ByteArray(need)
     val one = 65536f
@@ -41,5 +45,27 @@ fun upright(img: Yuv, corners: FloatArray, buffer: ByteArray): Frame {
     return Frame(out, w * 4, 0, 0, w, h)
 }
 
+/** 画面の中の枠が、元の映像のどこに当たるか。まわりも少しだけ入れる */
+fun cornersOf(box: Box, screen: FloatArray): FloatArray {
+    val mx = (box.right - box.left) * MARGIN; val my = (box.bottom - box.top) * MARGIN
+    val l = (box.left - mx).coerceAtLeast(0f); val r = (box.right + mx).coerceAtMost(1f)
+    val t = (box.top - my).coerceAtLeast(0f); val b = (box.bottom + my).coerceAtMost(1f)
+    fun at(x: Float, y: Float, k: Int) = screen[k] + (screen[2 + k] - screen[k]) * x + (screen[4 + k] - screen[k]) * y
+    return floatArrayOf(at(l, t, 0), at(l, t, 1), at(r, t, 0), at(r, t, 1), at(l, b, 0), at(l, b, 1))
+}
+
+/** 写真としての良さ。大きく、くっきり写っているほど大きい */
+fun quality(f: Frame): Float {
+    val step = (min(f.width, f.height) / 64).coerceAtLeast(1)
+    var sum = 0L; var n = 0
+    fun g(x: Int, y: Int) = f.px[(f.y0 + y) * f.rowStride + (f.x0 + x) * 4 + 1].toInt() and 255
+    for (y in 0 until f.height - 1 step step) for (x in 0 until f.width - 1 step step) {
+        val c = g(x, y)
+        sum += abs(g(x + 1, y) - c) + abs(g(x, y + 1) - c); n++
+    }
+    return if (n == 0) 0f else sum.toFloat() / n * sqrt(f.width.toFloat() * f.height)
+}
+
+private const val MARGIN = 0.06f
 private const val MAX_SIDE = 2000
 private fun clamp(v: Int, hi: Int) = if (v < 0) 0 else min(v, hi)

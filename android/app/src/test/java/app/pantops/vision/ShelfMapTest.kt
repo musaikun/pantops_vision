@@ -1,25 +1,35 @@
 package app.pantops.vision
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShelfMapTest {
-    private val eye = Vec3(1f, 1f, 0f)
-    private fun near(x: Float, y: Float, p: Pair<Float, Float>?) { assertEquals(x, p!!.first, 1e-4f); assertEquals(y, p.second, 1e-4f) }
+    private val out = FloatArray(3)
+    private fun Orbit.at(x: Float, y: Float, z: Float): FloatArray? = if (place(Vec3(x, y, z), out)) out else null
 
-    @Test fun 正面の図は_右と高さで置き_後ろの物は出さない() {
-        val s = MapSight(eye, Vec3(0f, -0.5f, -1f), front = true)
-        near(0.5f, 0.3f, s.place(Vec3(1.5f, 1.3f, -1f)))
-        assertNull(s.place(Vec3(1f, 1f, 1f)))
+    @Test fun 見る中心は真ん中に_右の物は右に_上の物は上に出る() {
+        val o = Orbit(Vec3(1f, 1f, 0f), 0f, 0.4f, 2f)
+        assertArrayEquals(floatArrayOf(0f, 0f, 2f), o.at(1f, 1f, 0f)!!, 1e-4f)
+        assertTrue(o.at(1.5f, 1f, 0f)!![0] > 0.1f)
+        assertTrue(o.at(1f, 1.5f, 0f)!![1] < -0.1f)
+        assertNull(o.at(1f, 1f, 5f))
     }
 
-    @Test fun 上からの図は_スマホの向きが上になる() {
-        near(0f, 2f, MapSight(eye, Vec3(0f, 0f, -1f), front = false).place(Vec3(1f, 0f, -2f)))
-        // 右を向いたら、右にあった物が前に来る
-        val right = MapSight(eye, Vec3(1f, 0f, 0f), front = false)
-        near(0f, 2f, right.place(Vec3(3f, 0f, 0f)))
-        near(1f, 0f, right.place(Vec3(1f, 0f, 1f)))
+    @Test fun スマホが右を向いたら_右にあった物が奥になる() {
+        val yaw = headingOf(Vec3(1f, -0.3f, 0f))
+        val o = Orbit(Vec3(0f, 0f, 0f), yaw, 0f, 2f)
+        assertArrayEquals(floatArrayOf(0f, 0f, 3f), o.at(1f, 0f, 0f)!!, 1e-4f)
+        assertTrue(o.at(0f, 0f, 1f)!![0] > 0.1f)
+    }
+
+    @Test fun 箱は測った幅と高さで_撮った側が手前になる() {
+        val c = cornersOf(Thing(Vec3(0f, 0f, -1f), 0.06f, 0.12f, Vec3(0f, 0f, -1f), null, false, null))
+        assertEquals(Vec3(-0.03f, 0.06f, -0.97f), c[0])
+        assertEquals(Vec3(0.03f, -0.06f, -0.97f), c[2])
+        assertEquals(-1.03f, c[4].z, 1e-5f)
     }
 
     @Test fun 同じ升の点は1つだけ残す() {
