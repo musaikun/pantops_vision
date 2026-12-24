@@ -22,7 +22,9 @@ class ItemPicker(private val activity: Activity, private val current: String?, c
     private val list = ListView(activity)
     private val adapter = ArrayAdapter<String>(activity, android.R.layout.simple_list_item_1)
 
-    fun show(onPick: (String) -> Unit, onForget: (String) -> Unit, onLoad: () -> Unit, onClosed: () -> Unit) {
+    fun show(
+        onPick: (String) -> Unit, onForget: (String) -> Unit, onLoad: (() -> Unit)?, onClosed: () -> Unit, onSkip: (() -> Unit)? = null,
+    ) {
         val dp = activity.resources.displayMetrics.density
         search.hint = activity.getString(if (names.isEmpty()) R.string.item_name else R.string.search_items)
         search.maxLines = 1
@@ -46,7 +48,8 @@ class ItemPicker(private val activity: Activity, private val current: String?, c
             .setNegativeButton(R.string.cancel, null)
             .apply {
                 if (current != null) setNeutralButton(R.string.forget) { _, _ -> onForget(current) }
-                else if (names.isEmpty()) setNeutralButton(R.string.load_items) { _, _ -> onLoad() }
+                else if (names.isEmpty() && onLoad != null) setNeutralButton(R.string.load_items) { _, _ -> onLoad() }
+                if (onSkip != null) setPositiveButton(R.string.do_not_count) { _, _ -> onSkip() }
             }
             .setOnDismissListener { onClosed() }
             .create()
@@ -87,4 +90,12 @@ class ItemPicker(private val activity: Activity, private val current: String?, c
         adapter.notifyDataSetChanged()
         list.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
     }
+}
+
+/** 名前を入れ終わるのと、見た目を読み終わるのと、どちらが先でもよいようにする（画面のスレッドだけで使う） */
+class PendingLook {
+    private var value: FloatArray? = null
+    private var waiting: ((FloatArray) -> Unit)? = null
+    fun set(v: FloatArray) { value = v; waiting?.invoke(v) }
+    fun whenReady(f: (FloatArray) -> Unit) { value?.let(f) ?: run { waiting = f } }
 }

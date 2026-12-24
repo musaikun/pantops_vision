@@ -1,0 +1,197 @@
+package app.pantops.vision
+
+import android.media.Image
+import android.opengl.GLES20
+import android.opengl.GLSurfaceView
+import android.opengl.Matrix
+import android.os.SystemClock
+import android.util.Log
+import com.google.ar.core.Anchor
+import com.google.ar.core.Camera
+import com.google.ar.core.Coordinates2d
+import com.google.ar.core.DepthPoint
+import com.google.ar.core.Frame as ArFrame
+import com.google.ar.core.Point
+import com.google.ar.core.Pose
+import com.google.ar.core.Session
+import com.google.ar.core.TrackingFailureReason
+import com.google.ar.core.TrackingState
+import com.google.ar.core.exceptions.CameraNotAvailableException
+import com.google.ar.core.exceptions.NotYetAvailableException
+import com.google.ar.core.exceptions.ResourceExhaustedException
+import com.google.ar.core.exceptions.DeadlineExceededException
+import com.google.ar.core.exceptions.SessionPausedException
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+import kotlin.math.abs
+import kotlin.math.min
+
+/** 1コマの様子。[lost] は、位置の基準を失って続けられないとき */
+data class CountState(
+    val items: List<Shown>, val totals: List<Pair<String, Int>>, val unknown: Int,
+    val tracking: Boolean, val reason: TrackingFailureReason, val lost: Boolean,
+)
+
+/**
+ * ARCore の映像を認識に渡し、見つけた物の位置を測って棚の地図に入れる。
+ * 認識の結果は必ずこのコマの上で受け取るので（[Vision] を GL のスレッドで動かす）、枠と空間の位置がずれない。
+ * [shelf] は GL のスレッドだけが触る
+ */
+class CountRenderer(
+    private val rotation: () -> Int, private val vision: () -> Vision, private val onState: (CountState) -> Unit,
+) : GLSurfaceView.Renderer {
+    @Volatile var session: Session? = null
+    val shelf = Shelf()
+
+    private var background: CameraBackground? = null
+    private var width = 1
+    private var height = 1
+    private var anchor: Anchor? = null
+    private var lastTimestamp = 0L
+    private var items = listOf<Shown>()
+    private var turn = 0
+    private var costMs = 0L
+    private var skipped = false
+    private var pixels = ByteArray(0)
+    private var y = ByteArray(0)
+    private var u = ByteArray(0)
+    private var v = ByteArray(0)
+    private val corners = FloatArray(6)
+
+    /** 認識の結果。GL のスレッドで呼ばれる */
+    fun onItems(items: List<Shown>) { this.items = items }
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        background = CameraBackground()
+    }
+
+    override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
+        width = w; height = h
+        GLES20.glViewport(0, 0, w, h)
+    }
+
+    override fun onDrawFrame(gl: GL10?) {
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        val s = session ?: return
+        val bg = background ?: return
+        try {
+            s.setCameraTextureName(bg.textureId)
+            s.setDisplayGeometry(rotation(), width, height)
+            val frame = s.update()
+            bg.draw(frame)
+            if (frame.timestamp == lastTimestamp) return
+            lastTimestamp = frame.timestamp
+            // 遅い端末では1コマおきに見る。映像がかくつかないように
+            if (costMs > SLOW_MS && !skipped) { skipped = true; return }
+            skipped = false
+            val t0 = SystemClock.elapsedRealtime()
+            val seen = look(frame)
+            if (seen) step(s, frame)
+            costMs = SystemClock.elapsedRealtime() - t0
+        } catch (_: SessionPausedException) {
+            // 画面を閉じる途中
+        } catch (e: CameraNotAvailableException) {
+            Log.w("Vision", "カメラが使えない", e)
+        }
+    }
+
+    private fun look(frame: ArFrame): Boolean {
+        val image = try {
+            frame.acquireCameraImage()
+        } catch (_: NotYetAvailableException) { return false
+        } catch (_: ResourceExhaustedException) { return false
+        } catch (_: DeadlineExceededException) { return false }
+        val f = image.use {
+            frame.transformCoordinates2d(Coordinates2d.VIEW_NORMALIZED, floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f), Coordinates2d.IMAGE_PIXELS, corners)
+            upright(read(it), corners, pixels)
+        }
+        pixels = f.px
+        vision().onFrame(f)
+        return true
+    }
+
+    private fun read(image: Image): Yuv {
+        val (py, pu, pv) = image.planes
+        fun copy(p: Image.Plane, old: ByteArray): ByteArray {
+            val n = p.buffer.remaining()
+            return (if (old.size == n) old else ByteArray(n)).also { p.buffer.get(it) }
+        }
+        y = copy(py, y); u = copy(pu, u); v = copy(pv, v)
+        return Yuv(image.width, image.height, y, u, v, py.rowStride, pu.rowStride, pu.pixelStride)
+    }
+
+    private fun step(s: Session, frame: ArFrame) {
+        val camera = frame.camera
+        val tracking = camera.trackingState == TrackingState.TRACKING
+        val now = items
+        shelf.visible(now.mapTo(HashSet()) { it.id })
+        if (tracking && now.isNotEmpty()) {
+            // 全部を毎コマ測ると重いので、順番に少しずつ
+            repeat(min(PER_FRAME, now.size)) { measure(s, frame, camera, now[turn++ % now.size]) }
+        }
+        val a = anchor
+        val placed = if (tracking && a?.trackingState == TrackingState.TRACKING) remembered(camera, a, now) else emptyList()
+        onState(CountState(now.map(::label) + placed, shelf.totals(), shelf.unknown, tracking,
+            camera.trackingFailureReason, a?.trackingState == TrackingState.STOPPED))
+    }
+
+    private fun label(i: Shown): Shown {
+        val spot = shelf.spotOf(i.id) ?: return i.copy(state = State.MEASURING)
+        return i.copy(name = spot.name, state = if (spot.ignored) State.IGNORED else State.COUNTED)
+    }
+
+    private fun measure(s: Session, frame: ArFrame, camera: Camera, item: Shown) {
+        val b = item.box
+        // 画面の端で切れた物は、真ん中がずれるので測らない
+        if (b.left < EDGE || b.top < EDGE || b.right > 1 - EDGE || b.bottom > 1 - EDGE) return
+        val hits = frame.hitTest((b.left + b.right) / 2 * width, (b.top + b.bottom) / 2 * height)
+        // 面は使わない。物の後ろの壁や棚板を拾う
+        val hit = hits.firstOrNull { it.trackable is DepthPoint } ?: hits.firstOrNull { it.trackable is Point } ?: return
+        val at = hit.hitPose.translation
+        val depth = -camera.pose.inverse().transformPoint(at)[2]
+        if (depth !in 0.1f..MAX_DISTANCE) return
+        val proj = FloatArray(16)
+        camera.getProjectionMatrix(proj, 0, 0.05f, 20f)
+        val size = min(2 * (b.right - b.left) * depth / abs(proj[0]), 2 * (b.bottom - b.top) * depth / abs(proj[5]))
+        if (size !in 0.015f..1f) return
+        val eye = camera.pose.translation
+        val d = hit.distance
+        val ray = FloatArray(3) { (at[it] - eye[it]) / d }
+        // 測れるのは手前の表面。見る向きで変わらないように、物の中心まで奥へ入れる
+        val center = FloatArray(3) { at[it] + ray[it] * min(size / 2, 0.05f) }
+        val a = anchor ?: s.createAnchor(Pose.makeTranslation(at)).also { anchor = it }
+        if (a.trackingState != TrackingState.TRACKING) return
+        val toShelf = a.pose.inverse()
+        shelf.add(Sighting(item.id, vec(toShelf.transformPoint(center)), vec(toShelf.rotateVector(ray)), size, item.name, vision().lookOf(item.id)))
+    }
+
+    /** 数えたけれど、今は枠が付いていない物。その場所に小さな印を出す */
+    private fun remembered(camera: Camera, a: Anchor, now: List<Shown>): List<Shown> {
+        val drawn = now.mapNotNullTo(HashSet()) { shelf.spotOf(it.id)?.id }
+        val view = FloatArray(16); val proj = FloatArray(16); val vp = FloatArray(16); val clip = FloatArray(4)
+        camera.getViewMatrix(view, 0)
+        camera.getProjectionMatrix(proj, 0, 0.05f, 20f)
+        Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
+        return shelf.spots.filter { it.id !in drawn }.mapNotNull { spot ->
+            val w = a.pose.transformPoint(floatArrayOf(spot.at.x, spot.at.y, spot.at.z))
+            Matrix.multiplyMV(clip, 0, vp, 0, floatArrayOf(w[0], w[1], w[2], 1f), 0)
+            if (clip[3] !in 0.1f..MAX_DISTANCE) return@mapNotNull null
+            val x = (clip[0] / clip[3] + 1) / 2; val y = (1 - clip[1] / clip[3]) / 2
+            if (x !in 0f..1f || y !in 0f..1f) return@mapNotNull null
+            Shown(-spot.id, spot.name, Box(x, y, x, y), if (spot.ignored) State.IGNORED else State.REMEMBERED)
+        }
+    }
+
+    /** 触れた物の場所。枠のある物は追跡の番号、印だけの物は負の番号で来る */
+    fun spotFor(item: Shown): Spot? = if (item.id < 0) shelf.spot(-item.id) else shelf.spotOf(item.id)
+
+    private fun vec(p: FloatArray) = Vec3(p[0], p[1], p[2])
+
+    private companion object {
+        const val PER_FRAME = 8
+        const val EDGE = 0.01f
+        const val MAX_DISTANCE = 3f
+        const val SLOW_MS = 25L
+    }
+}

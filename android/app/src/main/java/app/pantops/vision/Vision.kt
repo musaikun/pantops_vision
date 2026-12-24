@@ -10,17 +10,18 @@ import java.util.concurrent.Executors
 
 /**
  * 映像から「何がどこにいくつあるか」を作る。
- * [camera] は毎コマ枠を動かす速い仕事、[worker] はモデルを動かす遅い仕事。状態は [camera] だけが触る
+ * [camera] は毎コマ枠を動かす速い仕事、[worker] はモデルを動かす遅い仕事。状態は [camera] だけが触る。
+ * [onCameraThread] を渡すと、[camera] の仕事をそのスレッドで行う
  */
 class Vision(
-    context: Context, private val models: Models,
+    context: Context, private val models: Models, onCameraThread: Executor? = null,
     private val onItems: (List<Shown>, Speed) -> Unit, private val onError: (Exception) -> Unit,
 ) {
     data class Speed(val framesPerSecond: Int, val detectMs: Long, val lookMs: Long, val how: String)
 
-    private val cameraThread = Executors.newSingleThreadExecutor()
+    private val ownThread = if (onCameraThread == null) Executors.newSingleThreadExecutor() else null
     private val worker = Executors.newSingleThreadExecutor()
-    val camera: Executor get() = cameraThread
+    val camera: Executor = onCameraThread ?: ownThread!!
 
     @Volatile private var closed = false
     private val memo = object : Memo {
@@ -116,10 +117,15 @@ class Vision(
         }
     }
 
-    fun teach(id: Int, name: String, look: FloatArray) = onCamera {
+    /** [id] の見た目の平均。まだ見ていなければ null。[camera] のスレッドで呼ぶ */
+    fun lookOf(id: Int) = identities.lookOf(id)
+
+    /** [after] には、覚えた後の見分け方を渡す */
+    fun teach(id: Int, name: String, look: FloatArray, after: ((FloatArray) -> String?) -> Unit = {}) = onCamera {
         library.teach(name, look)
         identities.rematch()
         identities.saw(id, look, SystemClock.elapsedRealtime())
+        after(library::match)
     }
 
     fun forget(name: String) = onCamera { library.forget(name); identities.rematch() }
@@ -128,11 +134,11 @@ class Vision(
         closed = true
         worker.execute { detector.close(); embedder.close() }
         worker.shutdown()
-        cameraThread.shutdown()
+        ownThread?.shutdown()
     }
 
     private fun onWorker(body: () -> Unit) = run(worker, body)
-    private fun onCamera(body: () -> Unit) = run(cameraThread, body)
+    private fun onCamera(body: () -> Unit) = run(camera, body)
 
     private fun run(on: Executor, body: () -> Unit) {
         try {

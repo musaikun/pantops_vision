@@ -11,7 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.hypot
 
-/** とらえている物の枠と品目名。名前の分からない物は点だけにする。同じ物が並んでいたら1つに囲んで個数を付ける。枠の位置はこの画面に対する割合 */
+/** とらえている物の枠と品目名。名前の分からない物は点だけにする。棚を数える画面では、測っている途中の物を輪で、数え終えた場所を小さな点で出す。同じ物が並んでいたら1つに囲んで個数を付ける。枠の位置はこの画面に対する割合 */
 class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     private var items = listOf<Shown>()
     private var groups = listOf<Group>()
@@ -36,15 +36,22 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
     }
 
     override fun onDraw(canvas: Canvas) {
-        for (i in items) if (i.name == null) {
+        for (i in items) if (i.name == null || i.state != State.COUNTED) {
             val x = (i.box.left + i.box.right) / 2 * width; val y = (i.box.top + i.box.bottom) / 2 * height
+            val r = (if (i.state == State.REMEMBERED) 4 else 6) * dp
             fill.color = 0x66000000
-            canvas.drawCircle(x, y, 9 * dp, fill)
-            fill.color = Color.WHITE
-            canvas.drawCircle(x, y, 6 * dp, fill)
+            canvas.drawCircle(x, y, r + 3 * dp, fill)
+            if (i.state == State.MEASURING) {
+                line.color = Color.WHITE
+                line.strokeWidth = 2 * dp
+                canvas.drawCircle(x, y, r, line)
+            } else {
+                fill.color = if (i.state == State.IGNORED) Color.GRAY else i.name?.let(::colorOf) ?: Color.WHITE
+                canvas.drawCircle(x, y, r, fill)
+            }
         }
         for (g in groups) {
-            line.color = colorOf(g)
+            line.color = colorOf(g.name)
             if (g.members.size > 1) {
                 line.strokeWidth = 1.5f * dp
                 line.alpha = 150
@@ -57,7 +64,7 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
         // 名前は最後に描く。隣の枠に隠れないように
         for (g in groups) {
             val s = if (g.members.size > 1) "${g.name}　${g.members.size}" else g.name
-            fill.color = colorOf(g)
+            fill.color = colorOf(g.name)
             val h = text.textSize + 9 * dp; val w = text.measureText(s) + 14 * dp
             val left = (g.box.left * width).coerceIn(0f, (width - w).coerceAtLeast(0f))
             val top = (g.box.top * height - h - 2 * dp).coerceAtLeast(labelTop)
@@ -84,7 +91,7 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
         return true
     }
 
-    private fun colorOf(g: Group) = COLORS[Math.floorMod(g.name.hashCode(), COLORS.size)]
+    private fun colorOf(name: String) = COLORS[Math.floorMod(name.hashCode(), COLORS.size)]
 
     private companion object {
         val COLORS = intArrayOf(0xFF4DD0E1.toInt(), 0xFFFFD54F.toInt(), 0xFFAED581.toInt(), 0xFFFF8A65.toInt(), 0xFFCE93D8.toInt(), 0xFF90CAF9.toInt())

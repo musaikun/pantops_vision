@@ -1,0 +1,124 @@
+package app.pantops.vision
+
+import kotlin.math.max
+import kotlin.math.sqrt
+
+/** 追っている物を1回測った結果。[at] は物の中心、[ray] はカメラから物への向き（長さ1）、[size] は幅と高さの小さい方。単位はm */
+class Sighting(val track: Int, val at: Vec3, val ray: Vec3, val size: Float, val name: String?, val look: FloatArray?)
+
+/** 棚の上の1つの物。同じ場所に戻ってきたら、同じ物として扱う */
+class Spot(val id: Int, var at: Vec3, var size: Float) {
+    var name: String? = null
+    /** 人が選んだ名前は、見分けの結果で変えない */
+    var chosen = false
+    var ignored = false
+    var look: FloatArray? = null
+    internal var times = 0
+    internal val votes = HashMap<String, Int>()
+}
+
+/**
+ * 数えた物を空間の位置で覚える。カメラを動かしても、戻っても、1つの物は1回だけ数える。
+ * 位置の基準（棚に置いたアンカー）は呼ぶ側が決める。
+ */
+class Shelf {
+    private class Pending(val seen: ArrayList<Sighting> = ArrayList())
+
+    private val all = LinkedHashMap<Int, Spot>()
+    private val bound = HashMap<Int, Int>()        // 追っている物 → 場所
+    private val pending = HashMap<Int, Pending>()
+    private var nextId = 1
+
+    val spots: Collection<Spot> get() = all.values
+    fun spotOf(track: Int): Spot? = bound[track]?.let(all::get)
+    fun spot(id: Int): Spot? = all[id]
+
+    /** 今写っている物。いなくなった物の結び付きは外すが、数えた場所は残す */
+    fun visible(tracks: Set<Int>) {
+        bound.keys.retainAll(tracks)
+        pending.keys.retainAll(tracks)
+    }
+
+    fun add(s: Sighting) {
+        val own = spotOf(s.track)
+        if (own != null) {
+            if (matches(own, s)) { refresh(own, s); return }
+            // 追跡の枠が隣の物へ移った。少し待ってから、場所を決め直す
+            val p = pending.getOrPut(s.track) { Pending() }
+            p.seen += s
+            if (p.seen.size < SAMPLES) return
+            bound.remove(s.track)
+            settle(s.track, p.seen)
+            return
+        }
+        val p = pending.getOrPut(s.track) { Pending() }
+        p.seen += s
+        if (p.seen.size >= SAMPLES) settle(s.track, p.seen)
+    }
+
+    /** 何回か測った真ん中の値で場所を決める。1回だけ外れた値に引かれない */
+    private fun settle(track: Int, seen: List<Sighting>) {
+        pending.remove(track)
+        val (center, _) = Experiment.combine(seen.map { it.at })
+        val last = seen.last()
+        val s = Sighting(track, center, last.ray, seen.map { it.size }.sorted()[seen.size / 2], last.name, last.look)
+        val taken = bound.values.toSet()
+        val free = all.values.filter { it.id !in taken && matches(it, s) }.minByOrNull { it.at.distanceTo(s.at) }
+        if (free != null) { bound[track] = free.id; refresh(free, s); return }
+        // 1つの物に枠が2つ付いた。もう数えてあるので足さない
+        if (all.values.any { it.id in taken && it.at.distanceTo(s.at) < reach(it, s) }) return
+        val spot = Spot(nextId++, s.at, s.size)
+        all[spot.id] = spot
+        bound[track] = spot.id
+        refresh(spot, s)
+    }
+
+    private fun refresh(spot: Spot, s: Sighting) {
+        pending.remove(s.track)
+        spot.times++
+        // 空間の補正に付いていけるように、新しい値にも重みを残す
+        val w = 1f / minOf(spot.times, 20)
+        spot.at = Vec3(mix(spot.at.x, s.at.x, w), mix(spot.at.y, s.at.y, w), mix(spot.at.z, s.at.z, w))
+        spot.size = mix(spot.size, s.size, w)
+        if (s.look != null) spot.look = s.look
+        if (s.name != null && !spot.chosen) {
+            spot.votes[s.name] = (spot.votes[s.name] ?: 0) + 1
+            spot.name = spot.votes.maxByOrNull { it.value }!!.key
+        }
+    }
+
+    /** 横は物の半分まで、奥行きは1つ分まで同じ物とみなす。奥行きの方が測る誤差が大きい */
+    private fun matches(spot: Spot, s: Sighting): Boolean {
+        val dx = spot.at.x - s.at.x; val dy = spot.at.y - s.at.y; val dz = spot.at.z - s.at.z
+        val along = dx * s.ray.x + dy * s.ray.y + dz * s.ray.z
+        val side = sqrt(max(0f, dx * dx + dy * dy + dz * dz - along * along))
+        val r = reach(spot, s)
+        return side < r && kotlin.math.abs(along) < max(2 * r, 0.08f)
+    }
+
+    private fun reach(spot: Spot, s: Sighting) = (max(spot.size, s.size) / 2).coerceIn(0.02f, 0.15f)
+
+    fun choose(spot: Spot, name: String) { spot.name = name; spot.chosen = true; spot.ignored = false }
+
+    /** 新しく教わった後、まだ名前の無い物を見直す。もう写っていない物にも名前が付く */
+    fun rematch(match: (FloatArray) -> String?) {
+        for (s in all.values) if (s.name == null) s.name = s.look?.let(match)
+    }
+
+    fun forget(name: String) {
+        for (s in all.values) { s.votes.remove(name); if (s.name == name) { s.name = null; s.chosen = false } }
+    }
+
+    /** 品目ごとの個数。多い順 */
+    fun totals(): List<Pair<String, Int>> = all.values.filter { !it.ignored }.mapNotNull { it.name }.groupingBy { it }.eachCount()
+        .toList().sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+
+    val unknown get() = all.values.count { !it.ignored && it.name == null }
+
+    private fun mix(a: Float, b: Float, w: Float) = a * (1 - w) + b * w
+
+    companion object {
+        /** 場所を決めるまでに測る回数 */
+        const val SAMPLES = 5
+    }
+}

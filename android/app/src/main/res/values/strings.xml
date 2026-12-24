@@ -56,4 +56,13 @@
     <string name="use_items">%1$d件の品目を使う</string>
     <string name="use">これを使う</string>
     <string name="file_too_big">ファイルが大きすぎます</string>
+    <string name="count_shelf">棚を数える</string>
+    <string name="count_how">棚に沿ってゆっくり動かしてください</string>
+    <string name="end">終える</string>
+    <string name="go_on">続ける</string>
+    <string name="total">合計</string>
+    <string name="result_note">終えると、この合計は消えます。奥に隠れた物は入っていません。</string>
+    <string name="do_not_count">数えない</string>
+    <string name="no_depth">この機種は深度に非対応です。位置が決まりにくくなります</string>
+    <string name="place_lost">空間の基準を失いました。終えて、数え直してください</string>
 </resources>

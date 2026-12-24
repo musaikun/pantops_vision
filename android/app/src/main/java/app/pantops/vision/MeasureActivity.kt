@@ -18,10 +18,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.TextView
 import android.widget.Toast
-import com.google.ar.core.ArCoreApk
-import com.google.ar.core.Config
 import com.google.ar.core.Session
-import com.google.ar.core.TrackingFailureReason
 import com.google.ar.core.exceptions.CameraNotAvailableException
 import com.google.ar.core.exceptions.UnavailableException
 import com.google.ar.core.exceptions.UnavailableUserDeclinedInstallationException
@@ -142,19 +139,10 @@ class MeasureActivity : Activity() {
     /** ARCore の導入が要るときは null を返す（導入の画面から戻ると onResume がもう一度呼ぶ） */
     private fun createSession(): Session? {
         try {
-            if (ArCoreApk.getInstance().requestInstall(this, !installRequested) == ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
-                installRequested = true
-                return null
-            }
-            val s = Session(this)
-            depth = s.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
-            s.configure(Config(s).apply {
-                depthMode = if (depth) Config.DepthMode.AUTOMATIC else Config.DepthMode.DISABLED
-                focusMode = Config.FocusMode.AUTO
-                planeFindingMode = Config.PlaneFindingMode.DISABLED
-                lightEstimationMode = Config.LightEstimationMode.DISABLED
-                updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
-            })
+            val s = openArSession(this, !installRequested)
+            installRequested = true
+            if (s == null) return null
+            depth = s.hasDepth
             session = s
             if (!depth) Toast.makeText(this, "この機種は深度に非対応です。位置が取れにくくなります", Toast.LENGTH_LONG).show()
             return s
@@ -200,14 +188,6 @@ class MeasureActivity : Activity() {
             else -> "＋の先まで ${Experiment.cm(f.distance)}"
         }
         if (changed) refresh()
-    }
-
-    private fun reasonText(r: TrackingFailureReason): String = when (r) {
-        TrackingFailureReason.INSUFFICIENT_LIGHT -> "暗すぎます"
-        TrackingFailureReason.EXCESSIVE_MOTION -> "動きが速すぎます"
-        TrackingFailureReason.INSUFFICIENT_FEATURES -> "模様のある所を映してください"
-        TrackingFailureReason.CAMERA_UNAVAILABLE -> "カメラが使えません"
-        else -> "端末をゆっくり動かして、まわりを映してください"
     }
 
     private fun changed() { save(); refresh() }

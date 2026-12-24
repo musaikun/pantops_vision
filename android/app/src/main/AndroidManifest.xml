@@ -22,6 +22,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- 画面が作り直されると数えた場所を失う -->
+        <activity
+            android:name=".CountActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale|locale|layoutDirection"
+            android:exported="false"
+            android:screenOrientation="portrait" />
         <activity android:name=".StartActivity" android:exported="false" android:screenOrientation="portrait" />
         <!-- 画面が作り直されると空間の基準を失うので、設定の変化では作り直さない。
              戻る操作は onBackPressed で確認を出すので、Android 16 の新しい戻る操作は使わない -->

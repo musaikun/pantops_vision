@@ -32,10 +32,6 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
@@ -77,14 +73,21 @@ class DetectActivity : ComponentActivity() {
         status = findViewById(R.id.status)
         overlay = findViewById(R.id.overlay)
         allow = findViewById(R.id.allow)
-        fillScreen()
+        val bottom = findViewById<View>(R.id.bottom)
+        fillScreen { top, end ->
+            val dp = resources.displayMetrics.density
+            (counts.layoutParams as ViewGroup.MarginLayoutParams).topMargin = (top + 12 * dp).toInt()
+            counts.requestLayout()
+            overlay.labelTop = top.toFloat()
+            bottom.setPadding(bottom.paddingLeft, 0, bottom.paddingRight, (end + 8 * dp).toInt())
+        }
         update = findViewById(R.id.update)
         fetch = findViewById(R.id.fetch)
         models = Models(this)
         catalog = Catalog(File(filesDir, "catalog.txt"))
         updater = Updater(this) { message -> updateFailed(message) }
         updater.start()
-        vision = Vision(this, models, ::onItems) { e ->
+        vision = Vision(this, models, onItems = ::onItems) { e ->
             runOnUiThread { status.text = getString(R.string.detect_failed, e.message ?: e.javaClass.simpleName) }
         }
         overlay.onPick = ::askName
@@ -93,32 +96,15 @@ class DetectActivity : ComponentActivity() {
         }
         status.setOnClickListener { showDiagnosis() }
         findViewById<View>(R.id.items).setOnClickListener { askCatalog() }
+        findViewById<View>(R.id.count).setOnClickListener {
+            if (!hasCamera()) return@setOnClickListener
+            if (!models.canFind || !models.canTell) { Toast.makeText(this, R.string.still_fetching, Toast.LENGTH_LONG).show(); return@setOnClickListener }
+            // 認識モデルを2つの画面で同時に持つと重いので、こちらは閉じる
+            startActivity(Intent(this, CountActivity::class.java))
+            finish()
+        }
         findViewById<View>(R.id.measure).setOnClickListener { startActivity(Intent(this, StartActivity::class.java)) }
         if (!hasCamera()) askCamera.launch(Manifest.permission.CAMERA)
-    }
-
-    /** 映像は画面の端まで。時計と操作の帯は隠し、端からなぞると出る。文字だけはカメラの穴を避ける */
-    private fun fillScreen() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (Build.VERSION.SDK_INT >= 28) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
-        val bottom = findViewById<View>(R.id.bottom)
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root)) { _, insets ->
-            val safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
-            val dp = resources.displayMetrics.density
-            (counts.layoutParams as ViewGroup.MarginLayoutParams).topMargin = (safe.top + 12 * dp).toInt()
-            counts.requestLayout()
-            overlay.labelTop = safe.top.toFloat()
-            bottom.setPadding(bottom.paddingLeft, 0, bottom.paddingRight, (safe.bottom + 8 * dp).toInt())
-            insets
-        }
     }
 
     override fun onStart() {
@@ -371,14 +357,6 @@ class DetectActivity : ComponentActivity() {
             out.toByteArray()
         }
         return decodeText(bytes ?: ByteArray(0))
-    }
-
-    /** 名前を入れ終わるのと、見た目を読み終わるのと、どちらが先でもよいようにする（画面のスレッドだけで使う） */
-    private class PendingLook {
-        private var value: FloatArray? = null
-        private var waiting: ((FloatArray) -> Unit)? = null
-        fun set(v: FloatArray) { value = v; waiting?.invoke(v) }
-        fun whenReady(f: (FloatArray) -> Unit) { value?.let(f) ?: run { waiting = f } }
     }
 
     override fun onDestroy() {
