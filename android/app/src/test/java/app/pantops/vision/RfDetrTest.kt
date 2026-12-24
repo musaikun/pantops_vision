@@ -30,7 +30,7 @@ class RfDetrTest {
         val stride = 4 * 4 + 8
         val px = ByteArray(stride * 2) { i -> if (i % stride < 16) (-1).toByte() else 0 }
         val out = FloatArray(3 * RfDetr.SIZE * RfDetr.SIZE)
-        RfDetr.toInput(px, 4, 2, stride, out)
+        RfDetr.toInput(Frame(px, stride, 0, 0, 4, 2), out)
         assertEquals((1 - 0.485f) / 0.229f, out[0], 1e-4f)
         assertEquals(out[0], out[RfDetr.SIZE * RfDetr.SIZE - 1], 1e-4f)
     }
@@ -43,7 +43,7 @@ class RfDetrTest {
             val name = f.nameWithoutExtension
             val (w, h) = File(dir, "$name.size").readText().trim().split(" ").map { it.toInt() }
             val input = FloatArray(3 * RfDetr.SIZE * RfDetr.SIZE)
-            RfDetr.toInput(f.readBytes(), w, h, w * 4, input)
+            RfDetr.toInput(Frame(f.readBytes(), w * 4, 0, 0, w, h), input)
             write(File(dir, "$name.input"), input)
             val cls = File(dir, "$name.cls")
             if (cls.exists()) write(File(dir, "$name.top"), RfDetr.topBoxes(read(cls), read(File(dir, "$name.coord"))))

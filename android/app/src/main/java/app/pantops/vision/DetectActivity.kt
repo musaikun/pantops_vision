@@ -1,18 +1,26 @@
 package app.pantops.vision
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
+import android.text.InputFilter
+import android.text.InputType
 import android.provider.Settings
 import android.util.Log
 import android.util.Size
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.AspectRatio
@@ -26,22 +34,22 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
-import java.util.concurrent.Executors
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import kotlin.math.min
 
-/** カメラに写った物の名前と個数を、その場で出す。確定の操作は無い */
+/** カメラに写った物の名前と個数を、その場で出す。確定の操作は無い。物に触れると品目名を教えられる */
 class DetectActivity : ComponentActivity() {
     private lateinit var counts: TextView
     private lateinit var status: TextView
     private lateinit var overlay: TrackOverlay
     private lateinit var allow: Button
-
-    /** 認識は必ずこの1本のスレッドで行う */
-    private val worker = Executors.newSingleThreadExecutor()
-    private var detector: Detector? = null
-    private var failed = false
-    private val tracker = Tracker()
+    private lateinit var vision: Vision
     private var pixels = ByteArray(0)
     private var cameraStarted = false
+    private var asking = false
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) startCamera() else showNeedsCamera()
@@ -51,16 +59,44 @@ class DetectActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_detect)
-        padForSystemBars(findViewById(R.id.root)) { v, top, bottom -> v.setPadding(0, top, 0, bottom) }
         counts = findViewById(R.id.counts)
         status = findViewById(R.id.status)
         overlay = findViewById(R.id.overlay)
         allow = findViewById(R.id.allow)
+        fillScreen()
+        vision = Vision(this, ::onItems) { e ->
+            runOnUiThread { status.text = getString(R.string.detect_failed, e.message ?: e.javaClass.simpleName) }
+        }
+        overlay.onPick = ::askName
         allow.setOnClickListener {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
         }
         findViewById<View>(R.id.measure).setOnClickListener { startActivity(Intent(this, StartActivity::class.java)) }
         if (!hasCamera()) askCamera.launch(Manifest.permission.CAMERA)
+    }
+
+    /** 映像は画面の端まで。時計と操作の帯は隠し、端からなぞると出る。文字だけはカメラの穴を避ける */
+    private fun fillScreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        val bottom = findViewById<View>(R.id.bottom)
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root)) { _, insets ->
+            val safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            val dp = resources.displayMetrics.density
+            (counts.layoutParams as ViewGroup.MarginLayoutParams).topMargin = (safe.top + 12 * dp).toInt()
+            counts.requestLayout()
+            overlay.labelTop = safe.top.toFloat()
+            bottom.setPadding(bottom.paddingLeft, 0, bottom.paddingRight, (safe.bottom + 8 * dp).toInt())
+            insets
+        }
     }
 
     override fun onStart() {
@@ -94,8 +130,8 @@ class DetectActivity : ComponentActivity() {
     }
 
     private fun bind(provider: ProcessCameraProvider) {
-        // 映像と認識を同じ 4:3 にそろえる。違うと枠がずれる
-        val ratio = AspectRatioStrategy(AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO)
+        // 映像と認識を同じ 16:9 にそろえる。違うと枠がずれる。4:3 だと縦長の画面で左右が大きく切れる
+        val ratio = AspectRatioStrategy(AspectRatio.RATIO_16_9, AspectRatioStrategy.FALLBACK_RULE_AUTO)
         val preview = Preview.Builder()
             .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(ratio).build())
             .build()
@@ -103,52 +139,85 @@ class DetectActivity : ComponentActivity() {
         val analysis = ImageAnalysis.Builder()
             .setResolutionSelector(
                 ResolutionSelector.Builder().setAspectRatioStrategy(ratio)
-                    .setResolutionStrategy(ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                    .setResolutionStrategy(ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
                     .build(),
             )
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .setOutputImageRotationEnabled(true)
             .build()
-        analysis.setAnalyzer(worker) { image -> image.use { analyze(it) } }
+        analysis.setAnalyzer(vision.camera) { image -> image.use { analyze(it) } }
         provider.unbindAll()
         provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
     }
 
     private fun analyze(image: ImageProxy) {
-        if (failed) return
-        try {
-            val d = detector ?: Detector(assets).also { detector = it }
-            val start = SystemClock.elapsedRealtime()
-            val plane = image.planes[0]
-            val size = plane.buffer.remaining()
-            if (pixels.size != size) pixels = ByteArray(size)
-            plane.buffer.get(pixels)
-            val found = d.detect(pixels, image.width, image.height, plane.rowStride)
-            val now = SystemClock.elapsedRealtime()
-            val tracks = tracker.update(found, now)
-            val aspect = image.width.toFloat() / image.height
-            val info = getString(R.string.speed, if (d.onGpu) "GPU" else "CPU", now - start)
-            runOnUiThread { show(tracks, aspect, info) }
-        } catch (e: Exception) {
-            failed = true
-            Log.e(TAG, "認識に失敗", e)
-            runOnUiThread { status.text = getString(R.string.detect_failed, e.message ?: e.javaClass.simpleName) }
+        val plane = image.planes[0]
+        val size = plane.buffer.remaining()
+        if (pixels.size != size) pixels = ByteArray(size)
+        plane.buffer.get(pixels)
+        if (overlay.width == 0 || overlay.height == 0) return
+        // 画面に見えている真ん中だけを使う。見えない所の物は数えない
+        val w = min(image.width, image.height * overlay.width / overlay.height)
+        val h = min(image.height, image.width * overlay.height / overlay.width)
+        vision.onFrame(Frame(pixels, plane.rowStride, (image.width - w) / 2, (image.height - h) / 2, w, h))
+    }
+
+    private fun onItems(items: List<Shown>, speed: Vision.Speed) = runOnUiThread {
+        overlay.show(items)
+        counts.text = if (items.isEmpty()) getString(R.string.point_at)
+        else countByName(items).joinToString("\n") { (name, n) -> getString(R.string.count_line, name, n) }
+        status.text = if (speed.detectMs == 0L) getString(R.string.preparing)
+        else getString(R.string.speed, speed.framesPerSecond, if (speed.gpu) "GPU" else "CPU", speed.detectMs, speed.lookMs)
+    }
+
+    /** 触れた物の品目名を聞く。教えた名前は、似た見た目の物すべてに付く */
+    private fun askName(item: Shown) {
+        if (asking) return
+        asking = true
+        val look = PendingLook()
+        val input = AutoCompleteTextView(this).apply {
+            setText(if (item.known) item.name else "")
+            hint = getString(R.string.item_name)
+            threshold = 1
+            maxLines = 1
+            inputType = InputType.TYPE_CLASS_TEXT
+            filters = arrayOf(InputFilter.LengthFilter(60))
+        }
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val box = FrameLayout(this).apply { setPadding(pad, 0, pad, 0); addView(input) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(getString(R.string.what_is_this, item.name))
+            .setView(box)
+            .setPositiveButton(R.string.teach) { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) look.whenReady { vision.teach(item.id, name, it) }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .apply { if (item.known) setNeutralButton(R.string.forget) { _, _ -> vision.forget(item.name) } }
+            .setOnDismissListener { asking = false }
+            .create()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialog.show()
+        input.requestFocus()
+        vision.pick(item, ready = { v ->
+            runOnUiThread { if (v != null) look.set(v) else Toast.makeText(this, R.string.cannot_learn, Toast.LENGTH_LONG).show() }
+        }) { names ->
+            runOnUiThread { input.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, names)) }
         }
     }
 
-    private fun show(tracks: List<Track>, aspect: Float, info: String) {
-        if (isDestroyed) return
-        overlay.show(tracks, aspect)
-        counts.text = if (tracks.isEmpty()) getString(R.string.point_at)
-        else countByLabel(tracks).joinToString("\n") { (name, n) -> getString(R.string.count_line, name, n) }
-        status.text = info
+    /** 名前を入れ終わるのと、見た目を読み終わるのと、どちらが先でもよいようにする（画面のスレッドだけで使う） */
+    private class PendingLook {
+        private var value: FloatArray? = null
+        private var waiting: ((FloatArray) -> Unit)? = null
+        fun set(v: FloatArray) { value = v; waiting?.invoke(v) }
+        fun whenReady(f: (FloatArray) -> Unit) { value?.let(f) ?: run { waiting = f } }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        worker.execute { detector?.close(); detector = null; failed = true }
-        worker.shutdown()
+        vision.close()
     }
 
     private companion object { const val TAG = "DetectActivity" }

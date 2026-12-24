@@ -3,7 +3,9 @@ package app.pantops.vision
 import kotlin.math.abs
 import kotlin.math.max
 
-data class Track(val id: Int, val label: String, val box: Box, val hits: Int, val lastSeenMs: Long, val shown: Boolean)
+data class Track(
+    val id: Int, val label: String, val box: Box, val hits: Int, val lastSeenMs: Long, val shown: Boolean, val missed: Int = 0,
+)
 
 /**
  * 画面の中で同じ物を追い続ける。1コマごとの見落としで表示がちらつかないようにする。
@@ -12,6 +14,14 @@ data class Track(val id: Int, val label: String, val box: Box, val hits: Int, va
 class Tracker {
     private var tracks = listOf<Track>()
     private var nextId = 1
+
+    val shown get() = tracks.filter { it.shown }
+
+    /** 認識を待たずに、映像の動きに合わせて枠をずらす。画面から出た物は忘れる */
+    fun move(flow: Flow) {
+        tracks = tracks.map { it.copy(box = flow.move(it.box)) }
+            .filter { (it.box.left + it.box.right) / 2 in 0f..1f && (it.box.top + it.box.bottom) / 2 in 0f..1f }
+    }
 
     fun update(detections: List<Detection>, nowMs: Long): List<Track> {
         data class Pair3(val track: Int, val det: Int, val closeness: Float)
@@ -33,12 +43,12 @@ class Tracker {
             val old = tracks[p.track]; val det = detections[p.det]
             val hits = old.hits + 1
             next += old.copy(
-                box = det.box, hits = hits, lastSeenMs = nowMs,
+                box = blend(old.box, det.box), hits = hits, lastSeenMs = nowMs, missed = 0,
                 shown = old.shown || det.score >= SURE || (hits >= 2 && det.score >= LIKELY),
             )
         }
         tracks.forEachIndexed { t, track ->
-            if (t !in usedT && nowMs - track.lastSeenMs <= KEEP_MS) next += track
+            if (t !in usedT && (track.missed < 1 || nowMs - track.lastSeenMs <= KEEP_MS)) next += track.copy(missed = track.missed + 1)
         }
         detections.forEachIndexed { d, det ->
             if (d !in usedD && det.score >= LIKELY) {
@@ -46,7 +56,13 @@ class Tracker {
             }
         }
         tracks = next.sortedBy { it.id }
-        return tracks.filter { it.shown }
+        return shown
+    }
+
+    /** 認識のたびに枠が細かく震えないように、前の枠と混ぜる */
+    private fun blend(a: Box, b: Box): Box {
+        fun mix(x: Float, y: Float) = x * 0.35f + y * 0.65f
+        return Box(mix(a.left, b.left), mix(a.top, b.top), mix(a.right, b.right), mix(a.bottom, b.bottom))
     }
 
     /** 0なら別の物。枠の重なりか、中心の近さ（物の大きさに対する割合）で見る */
@@ -70,7 +86,3 @@ class Tracker {
         const val KEEP_MS = 500L
     }
 }
-
-/** 名前ごとの個数。多い順 */
-fun countByLabel(tracks: List<Track>): List<Pair<String, Int>> =
-    tracks.groupingBy { it.label }.eachCount().toList().sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })

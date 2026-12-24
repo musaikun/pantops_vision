@@ -15,10 +15,16 @@
     <string name="point_at">棚の物にカメラを向けてください</string>
     <string name="count_line">%1$s　%2$d</string>
     <string name="preparing">認識の準備中…</string>
-    <string name="speed">%1$s・%2$dミリ秒</string>
+    <string name="speed">枠 %1$dコマ/秒　認識 %2$s・%3$dミリ秒　見分け %4$dミリ秒</string>
     <string name="needs_camera">カメラの許可が要ります</string>
     <string name="open_settings">設定を開く</string>
     <string name="camera_failed">カメラを開けません: %1$s</string>
     <string name="detect_failed">認識できません: %1$s</string>
     <string name="open_measure">位置の測定</string>
+    <string name="what_is_this">この「%1$s」の品目名</string>
+    <string name="item_name">例: 醤油 1L</string>
+    <string name="teach">覚える</string>
+    <string name="forget">この品目を忘れる</string>
+    <string name="cancel">やめる</string>
+    <string name="cannot_learn">この端末では品目を覚えられません</string>
 </resources>

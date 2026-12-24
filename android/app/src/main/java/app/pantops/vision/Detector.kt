@@ -6,75 +6,96 @@ import com.google.ai.edge.litert.Accelerator
 import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.TensorBuffer
 
-/** 端末の中で物を見つける。作るのも使うのも同じスレッドで行う */
-class Detector(private val assets: AssetManager) : AutoCloseable {
-    private var engine: Engine = try {
-        Engine(assets, Accelerator.GPU)
-    } catch (e: Exception) {
-        Log.w(TAG, "GPU を使えないので CPU で動かす", e)
-        Engine(assets, Accelerator.CPU)
-    }
-    val onGpu get() = engine.accelerator == Accelerator.GPU
+/** モデル1つと、その入れ物 */
+private class Model(assets: AssetManager, file: String, accelerator: Accelerator) : AutoCloseable {
+    private val open = ArrayList<AutoCloseable>()
+    private val model: CompiledModel
+    private val inputs: List<TensorBuffer>
+    private val outputs: List<TensorBuffer>
 
+    init {
+        try {
+            model = CompiledModel.create(assets, file, CompiledModel.Options(accelerator)).also { open += it }
+            inputs = model.createInputBuffers().also { open += it }
+            outputs = model.createOutputBuffers().also { open += it }
+        } catch (e: Exception) {
+            close()
+            throw e
+        }
+    }
+
+    fun run(vararg input: FloatArray): List<FloatArray> {
+        input.forEachIndexed { i, v -> inputs[i].writeFloat(v) }
+        model.run(inputs, outputs)
+        return outputs.map { it.readFloat() }
+    }
+
+    override fun close() {
+        open.asReversed().forEach { runCatching { it.close() } }
+        open.clear()
+    }
+}
+
+/** GPU で動かし、使えない・計算が壊れる機種では CPU に替える。作るのも使うのも同じスレッドで行う */
+abstract class OnDevice<T : AutoCloseable> : AutoCloseable {
+    protected abstract fun load(accelerator: Accelerator): T
+    private var engine: T? = null
+    var onGpu = true
+        private set
+
+    protected fun compute(body: (T) -> FloatArray): FloatArray {
+        if (onGpu) {
+            try {
+                val out = body(engine ?: load(Accelerator.GPU).also { engine = it })
+                if (out.all { it.isFinite() }) return out
+                Log.w(TAG, "GPU の計算が壊れたので CPU に替える")
+            } catch (e: Exception) {
+                Log.w(TAG, "GPU を使えないので CPU に替える", e)
+            }
+            close()
+            onGpu = false
+        }
+        return body(engine ?: load(Accelerator.CPU).also { engine = it })
+    }
+
+    override fun close() {
+        engine?.close()
+        engine = null
+    }
+
+    private companion object { const val TAG = "OnDevice" }
+}
+
+/** 物の場所と大まかな種類を見つける */
+class Detector(private val assets: AssetManager) : OnDevice<Detector.Engine>() {
     private val input = FloatArray(3 * RfDetr.SIZE * RfDetr.SIZE)
 
-    fun detect(rgba: ByteArray, width: Int, height: Int, rowStride: Int): List<Detection> {
-        RfDetr.toInput(rgba, width, height, rowStride, input)
-        val out = try {
-            engine.run(input)
-        } catch (e: Exception) {
-            if (!onGpu) throw e
-            Log.w(TAG, "GPU での実行に失敗したので CPU に替える", e)
-            null
-        }
-        // 機種によって GPU の計算が壊れることがある。そのときは CPU に替えてやり直す
-        if (out == null || (onGpu && out.second.any { !it.isFinite() })) {
-            engine.close()
-            engine = Engine(assets, Accelerator.CPU)
-            val (boxes, logits) = engine.run(input)
-            return RfDetr.decode(boxes, logits)
-        }
-        return RfDetr.decode(out.first, out.second)
+    fun detect(frame: Frame): List<Detection> {
+        RfDetr.toInput(frame, input)
+        val out = compute { it.run(input) }
+        val n = RfDetr.QUERIES * 4
+        return RfDetr.decode(out.copyOfRange(0, n), out.copyOfRange(n, out.size))
     }
 
-    override fun close() = engine.close()
+    override fun load(accelerator: Accelerator) = Engine(assets, accelerator)
 
-    private class Engine(assets: AssetManager, val accelerator: Accelerator) : AutoCloseable {
-        private val open = ArrayList<AutoCloseable>()
-        private val first: CompiledModel
-        private val second: CompiledModel
-        private val firstIn: List<TensorBuffer>
-        private val firstOut: List<TensorBuffer>
-        private val secondIn: List<TensorBuffer>
-        private val secondOut: List<TensorBuffer>
-
-        init {
-            try {
-                val options = CompiledModel.Options(accelerator)
-                first = CompiledModel.create(assets, "rfdetr_graphA_fp16.tflite", options).also { open += it }
-                second = CompiledModel.create(assets, "rfdetr_graphB_fp16.tflite", options).also { open += it }
-                firstIn = first.createInputBuffers().also { open += it }
-                firstOut = first.createOutputBuffers().also { open += it }
-                secondIn = second.createInputBuffers().also { open += it }
-                secondOut = second.createOutputBuffers().also { open += it }
-            } catch (e: Exception) {
-                close()
-                throw e
-            }
+    class Engine(assets: AssetManager, accelerator: Accelerator) : AutoCloseable {
+        private val first = Model(assets, "rfdetr_graphA_fp16.tflite", accelerator)
+        private val second = try {
+            Model(assets, "rfdetr_graphB_fp16.tflite", accelerator)
+        } catch (e: Exception) {
+            first.close()
+            throw e
         }
 
-        /** 枠と、種類ごとの点数 */
-        fun run(input: FloatArray): Pair<FloatArray, FloatArray> {
-            firstIn[0].writeFloat(input)
-            first.run(firstIn, firstOut)
-            val a = firstOut.map { it.readFloat() }
-            secondIn[0].writeFloat(a.sized(RfDetr.PROPOSALS * RfDetr.MEMORY))
-            secondIn[1].writeFloat(
+        /** 枠の後ろに、種類ごとの点数をつなげて返す */
+        fun run(input: FloatArray): FloatArray {
+            val a = first.run(input)
+            val b = second.run(
+                a.sized(RfDetr.PROPOSALS * RfDetr.MEMORY),
                 RfDetr.topBoxes(a.sized(RfDetr.PROPOSALS * RfDetr.CLASSES), a.sized(RfDetr.PROPOSALS * 4)),
             )
-            second.run(secondIn, secondOut)
-            val b = secondOut.map { it.readFloat() }
-            return b.sized(RfDetr.QUERIES * 4) to b.sized(RfDetr.QUERIES * RfDetr.CLASSES)
+            return b.sized(RfDetr.QUERIES * 4) + b.sized(RfDetr.QUERIES * RfDetr.CLASSES)
         }
 
         /** 出力の順番は変換で変わりうるので、大きさで見分ける */
@@ -82,10 +103,25 @@ class Detector(private val assets: AssetManager) : AutoCloseable {
             firstOrNull { it.size == n } ?: error("大きさ $n の出力が無い: ${map { it.size }}")
 
         override fun close() {
-            open.asReversed().forEach { runCatching { it.close() } }
-            open.clear()
+            second.close()
+            first.close()
         }
     }
+}
 
-    private companion object { const val TAG = "Detector" }
+/** 物の見た目を数字の並びにする。同じ品目どうしは近い並びになる */
+class Embedder(private val assets: AssetManager) : OnDevice<AutoCloseable>() {
+    private val input = FloatArray(3 * SIZE * SIZE)
+
+    fun look(frame: Frame): FloatArray {
+        toModelInput(frame, SIZE, HALF, HALF, input)
+        return unit(compute { (it as Model).run(input)[0] })
+    }
+
+    override fun load(accelerator: Accelerator): AutoCloseable = Model(assets, "siglip2_base_224_fp16.tflite", accelerator)
+
+    companion object {
+        const val SIZE = 224
+        val HALF = floatArrayOf(0.5f, 0.5f, 0.5f)
+    }
 }

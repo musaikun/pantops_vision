@@ -5,6 +5,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TrackerTest {
+    private fun shown(tracks: List<Track>) = tracks.map { Shown(it.id, it.label, false, it.box) }
+
     private fun bottle(x: Float, score: Float = 0.8f, label: String = "瓶") =
         Detection(label, score, Box(x, 0.3f, x + 0.1f, 0.6f))
 
@@ -12,7 +14,7 @@ class TrackerTest {
     private fun leftToRight(tracks: List<Track>) = tracks.sortedBy { it.box.left }.map { it.id }
 
     @Test fun はっきり見えた物はすぐ出す() {
-        assertEquals(listOf("瓶" to 2), countByLabel(Tracker().update(listOf(bottle(0.1f), bottle(0.3f)), 0)))
+        assertEquals(listOf("瓶" to 2), countByName(shown(Tracker().update(listOf(bottle(0.1f), bottle(0.3f)), 0))))
     }
 
     @Test fun あいまいな物は2コマ続いたら出す() {
@@ -51,6 +53,6 @@ class TrackerTest {
     @Test fun 種類の判定が揺れても2つに増えない() {
         val t = Tracker()
         t.update(listOf(bottle(0.1f)), 0)
-        assertEquals(listOf("瓶" to 1), countByLabel(t.update(listOf(bottle(0.1f, label = "カップ")), 100)))
+        assertEquals(listOf("瓶" to 1), countByName(shown(t.update(listOf(bottle(0.1f, label = "カップ")), 100))))
     }
 }

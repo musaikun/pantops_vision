@@ -42,26 +42,7 @@ object RfDetr {
         76 to "キーボード", 77 to "スマホ", 84 to "本", 85 to "時計", 86 to "花瓶", 87 to "はさみ",
     )
 
-    /** RGBA の画像を、モデルの大きさ（正方形）と値の幅にそろえる。並びは 赤の面・緑の面・青の面 */
-    fun toInput(px: ByteArray, width: Int, height: Int, rowStride: Int, out: FloatArray) {
-        val plane = SIZE * SIZE
-        for (y in 0 until SIZE) {
-            val fy = ((y + 0.5f) * height / SIZE - 0.5f).coerceIn(0f, height - 1f)
-            val y0 = fy.toInt(); val y1 = min(y0 + 1, height - 1); val wy = fy - y0
-            for (x in 0 until SIZE) {
-                val fx = ((x + 0.5f) * width / SIZE - 0.5f).coerceIn(0f, width - 1f)
-                val x0 = fx.toInt(); val x1 = min(x0 + 1, width - 1); val wx = fx - x0
-                val a = y0 * rowStride + x0 * 4; val b = y0 * rowStride + x1 * 4
-                val c = y1 * rowStride + x0 * 4; val d = y1 * rowStride + x1 * 4
-                for (ch in 0..2) {
-                    val upper = (px[a + ch].toInt() and 255) * (1 - wx) + (px[b + ch].toInt() and 255) * wx
-                    val lower = (px[c + ch].toInt() and 255) * (1 - wx) + (px[d + ch].toInt() and 255) * wx
-                    val v = (upper * (1 - wy) + lower * wy) / 255f
-                    out[ch * plane + y * SIZE + x] = (v - MEAN[ch]) / STD[ch]
-                }
-            }
-        }
-    }
+    fun toInput(f: Frame, out: FloatArray) = toModelInput(f, SIZE, MEAN, STD, out)
 
     /** 1段目の候補から、いちばん確からしい300件の位置を選ぶ */
     fun topBoxes(classes: FloatArray, boxes: FloatArray): FloatArray {
@@ -96,5 +77,30 @@ object RfDetr {
         val kept = ArrayList<Detection>()
         for (d in found.sortedByDescending { it.score }) if (kept.none { it.box.iou(d.box) > NMS_IOU }) kept += d
         return kept
+    }
+}
+
+/**
+ * 映像を、モデルの大きさ（正方形）と値の幅にそろえる。並びは 赤の面・緑の面・青の面。
+ * 縮めるときは間の画素を平均する（飛ばして拾うと細い線が化ける）
+ */
+fun toModelInput(f: Frame, size: Int, mean: FloatArray, std: FloatArray, out: FloatArray) {
+    val n = max(2, (max(f.width, f.height) + size - 1) / size)
+    val xs = IntArray(size * n) { f.x0 + ((it + 0.5f) * f.width / (size * n)).toInt().coerceAtMost(f.width - 1) }
+    val plane = size * size
+    val scale = 1f / (n * n * 255)
+    for (y in 0 until size) for (x in 0 until size) {
+        var r = 0; var g = 0; var b = 0
+        for (j in 0 until n) {
+            val sy = f.y0 + ((y * n + j + 0.5f) * f.height / (size * n)).toInt().coerceAtMost(f.height - 1)
+            for (i in x * n until x * n + n) {
+                val p = sy * f.rowStride + xs[i] * 4
+                r += f.px[p].toInt() and 255; g += f.px[p + 1].toInt() and 255; b += f.px[p + 2].toInt() and 255
+            }
+        }
+        val o = y * size + x
+        out[o] = (r * scale - mean[0]) / std[0]
+        out[plane + o] = (g * scale - mean[1]) / std[1]
+        out[2 * plane + o] = (b * scale - mean[2]) / std[2]
     }
 }
