@@ -108,9 +108,8 @@ class CountActivity : VisionActivity() {
 
     private fun show(s: CountState) {
         last = s
-        overlay.specks = s.map?.specks ?: FloatArray(0)
         overlay.show(s.items)
-        s.map?.let(map::show)
+        s.map?.let { map.show(it); map.visibility = View.VISIBLE }
         val lines = lines(s)
         counts.text = if (lines.isEmpty()) getString(R.string.point_at) else lines.joinToString("\n")
         if (s.lost && !lost) Toast.makeText(this, R.string.place_lost, Toast.LENGTH_LONG).show()
@@ -134,7 +133,7 @@ class CountActivity : VisionActivity() {
 
     private fun toggleMap() {
         renderer.withMap = !renderer.withMap
-        map.visibility = if (renderer.withMap) View.VISIBLE else View.GONE
+        if (!renderer.withMap) map.clear()   // 出すときは、次のコマで出てくる
     }
 
     override fun speedText() = speed?.let {
@@ -151,10 +150,11 @@ class CountActivity : VisionActivity() {
             .setNegativeButton(R.string.start_over) { _, _ -> askStartOver() }.show()
     }
 
-    private fun askStartOver() = confirmClear { gl.queueEvent { renderer.startOver() } }
+    private fun askStartOver() = confirmClear { gl.queueEvent { renderer.startOver(); runOnUiThread { map.clear() } } }
 
     private fun openMeasure() = confirmClear {
         measuring = true
+        map.clear()
         startActivity(Intent(this, StartActivity::class.java))
     }
 

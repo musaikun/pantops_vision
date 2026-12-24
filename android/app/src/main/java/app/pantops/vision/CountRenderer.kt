@@ -8,12 +8,14 @@ import android.opengl.Matrix
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.get
 import androidx.core.graphics.scale
 import com.google.ar.core.Anchor
 import com.google.ar.core.Camera
 import com.google.ar.core.Coordinates2d
 import com.google.ar.core.DepthPoint
 import com.google.ar.core.Frame as ArFrame
+import com.google.ar.core.Plane
 import com.google.ar.core.Point
 import com.google.ar.core.Pose
 import com.google.ar.core.Session
@@ -49,8 +51,11 @@ class CountRenderer(
     @Volatile var session: Session? = null
     val shelf = Shelf()
     /** 裏側の地図も渡すか */
-    @Volatile var withMap = false
-    private val space = SpaceMap()
+    @Volatile var withMap = true
+    private var racks = emptyList<Rack>() to emptyList<Thing>()
+    private var racksMs = 0L
+    private var path = emptyList<Vec3>()
+    private var floor: Float? = null
 
     private var background: CameraBackground? = null
     private var width = 1
@@ -76,7 +81,7 @@ class CountRenderer(
     fun startOver() { anchor?.detach(); clear() }
 
     /** AR を閉じる前に呼ぶ（基準は AR と一緒に消える）。描画が止まっている間だけ、画面のスレッドから呼べる */
-    fun clear() { anchor = null; shelf.clear(); space.clear() }
+    fun clear() { anchor = null; shelf.clear(); racks = emptyList<Rack>() to emptyList(); path = emptyList(); floor = null }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -151,7 +156,7 @@ class CountRenderer(
         val a = anchor
         val placed = if (tracking && a?.trackingState == TrackingState.TRACKING) remembered(camera, a, now) else emptyList()
         onState(CountState(now.map(::label) + placed, shelf.totals(), shelf.unknown, tracking,
-            camera.trackingFailureReason, a?.trackingState == TrackingState.STOPPED, if (withMap && tracking) map(frame, camera, a) else null))
+            camera.trackingFailureReason, a?.trackingState == TrackingState.STOPPED, if (withMap && tracking && a?.trackingState == TrackingState.TRACKING) map(s, camera, a, now) else null))
     }
 
     private fun label(i: Shown): Shown {
@@ -201,7 +206,7 @@ class CountRenderer(
         val k = min(1f, THUMB / max(f.width, f.height))
         val thumb = full.scale(max(1, (f.width * k).toInt()), max(1, (f.height * k).toInt()))
         val jpeg = ByteArrayOutputStream().also { full.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
-        spot.photo = Photo(jpeg, thumb, f.width, f.height, q, facing)
+        spot.photo = Photo(jpeg, thumb, f.width, f.height, q, facing, thumb.scale(1, 1)[0, 0])
     }
 
     /** 数えたけれど、今は認識が途切れている物。その場所に、覚えた大きさの枠を出す */
@@ -226,31 +231,26 @@ class CountRenderer(
 
     private fun inset(size: Float) = min(size / 2, 0.05f)
 
-    /** ARCore が今使っている目印の点と、物の地図 */
-    private fun map(frame: ArFrame, camera: Camera, a: Anchor?): MapState {
-        val view = FloatArray(16); val proj = FloatArray(16); val vp = FloatArray(16); val clip = FloatArray(4)
-        camera.getViewMatrix(view, 0)
-        camera.getProjectionMatrix(proj, 0, 0.05f, 20f)
-        Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
-        val toShelf = a?.takeIf { it.trackingState == TrackingState.TRACKING }?.pose?.inverse()
-        val specks = ArrayList<Float>()
-        frame.acquirePointCloud().use { cloud ->
-            val p = cloud.points   // x, y, z, 確かさ の順
-            val at = FloatArray(4)
-            while (p.remaining() >= 4) {
-                p.get(at)
-                if (at[3] < 0.2f) continue
-                if (toShelf != null) space.add(vec(toShelf.transformPoint(floatArrayOf(at[0], at[1], at[2]))))
-                at[3] = 1f
-                Matrix.multiplyMV(clip, 0, vp, 0, at, 0)
-                if (clip[3] <= 0.1f) continue
-                specks += (clip[0] / clip[3] + 1) / 2; specks += (1 - clip[1] / clip[3]) / 2
-            }
+    /** 物の並びから起こした棚と、スマホの位置 */
+    private fun map(s: Session, camera: Camera, a: Anchor, now: List<Shown>): MapState {
+        val toShelf = a.pose.inverse()
+        val eye = vec(toShelf.transformPoint(camera.pose.translation))
+        val forward = vec(toShelf.rotateVector(camera.pose.zAxis.let { z -> floatArrayOf(-z[0], -z[1], -z[2]) }))
+        if (path.lastOrNull().let { it == null || it.distanceTo(eye) > STEP } && path.size < MAX_STEPS) path = path + eye
+        val t = SystemClock.elapsedRealtime()
+        if (t - racksMs > RACKS_EVERY_MS) {
+            racksMs = t
+            racks = racksOf(shelf.spots.map {
+                Thing(it.id, it.at, it.width, it.height, it.photo?.facing ?: it.facing, it.name, it.ignored, it.photo?.thumb, it.photo?.tint ?: 0)
+            })
+            // 床は、下の方で一番低い水平な面
+            s.getAllTrackables(Plane::class.java).filter { it.trackingState == TrackingState.TRACKING && it.subsumedBy == null && it.type == Plane.Type.HORIZONTAL_UPWARD_FACING }
+                .map { vec(toShelf.transformPoint(it.centerPose.translation)).y }.filter { eye.y - it in 0.7f..2.2f }.minOrNull()?.let { floor = it }
         }
-        val eye = toShelf?.transformPoint(camera.pose.translation) ?: FloatArray(3)
-        val forward = camera.pose.zAxis.let { z -> floatArrayOf(-z[0], -z[1], -z[2]) }.let { toShelf?.rotateVector(it) ?: it }
-        val things = if (toShelf == null) emptyList() else shelf.spots.map { Thing(it.at, it.width, it.height, it.photo?.facing ?: it.facing, it.name, it.ignored, it.photo?.thumb) }
-        return MapState(specks.toFloatArray(), things, space.points, vec(eye), vec(forward))
+        // 床が見つかるまでは、手の高さから見当を付ける
+        val lowest = shelf.spots.minOfOrNull { it.at.y - it.height / 2 } ?: eye.y
+        val ground = min(floor ?: (path[0].y - HAND), lowest)
+        return MapState(racks.first, racks.second, now.mapNotNullTo(HashSet()) { shelf.spotOf(it.id)?.id }, path, ground, eye, forward)
     }
 
     /** 触れた物の場所。認識が続いている物は追跡の番号、途切れた物は負の番号で来る */
@@ -267,5 +267,10 @@ class CountRenderer(
         const val PHOTO_SHORT = 600
         const val PHOTO_EVERY_MS = 400L
         const val THUMB = 160f
+        const val STEP = 0.15f
+        const val MAX_STEPS = 2000
+        const val RACKS_EVERY_MS = 500L
+        /** スマホを構える高さの見当 */
+        const val HAND = 1.35f
     }
 }

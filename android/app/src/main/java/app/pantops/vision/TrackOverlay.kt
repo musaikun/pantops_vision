@@ -15,8 +15,6 @@ import kotlin.math.hypot
 class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     private var items = listOf<Shown>()
     private var groups = listOf<Group>()
-    /** 空間の地図の点（x, y の順。画面に対する割合）。地図を出しているときだけ入る */
-    var specks = FloatArray(0)
     var onPick: (Shown) -> Unit = {}
     /** 上の一覧に名前が隠れない高さ */
     var labelTop = 0f
@@ -38,8 +36,6 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
     }
 
     override fun onDraw(canvas: Canvas) {
-        fill.color = 0xB300E676.toInt()
-        for (k in 0 until specks.size / 2) canvas.drawCircle(specks[2 * k] * width, specks[2 * k + 1] * height, 2 * dp, fill)
         for (i in items) if (i.name == null || !i.state.counted) {
             val x = (i.box.left + i.box.right) / 2 * width; val y = (i.box.top + i.box.bottom) / 2 * height
             val r = 6 * dp

@@ -13,8 +13,8 @@ class Sighting(
     val size get() = minOf(width, height)
 }
 
-/** 物の写真。[jpeg] は元の細かさ、[thumb] は地図に貼る小さい物、[facing] は撮った向き（水平） */
-class Photo(val jpeg: ByteArray, val thumb: Bitmap, val width: Int, val height: Int, val quality: Float, val facing: Vec3)
+/** 物の写真。[jpeg] は元の細かさ、[thumb] は地図に貼る小さい物、[facing] は撮った向き（水平）、[tint] はだいたいの色 */
+class Photo(val jpeg: ByteArray, val thumb: Bitmap, val width: Int, val height: Int, val quality: Float, val facing: Vec3, val tint: Int)
 
 /** 棚の上の1つの物。同じ場所に戻ってきたら、同じ物として扱う */
 class Spot(val id: Int, var at: Vec3, var width: Float, var height: Float) {
