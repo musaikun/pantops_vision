@@ -19,7 +19,7 @@ fun openArSession(activity: Activity, ask: Boolean): Session? {
         configure(Config(this).apply {
             depthMode = if (hasDepth) Config.DepthMode.AUTOMATIC else Config.DepthMode.DISABLED
             focusMode = Config.FocusMode.AUTO
-            planeFindingMode = Config.PlaneFindingMode.HORIZONTAL   // 店の模型の床に使う
+            planeFindingMode = Config.PlaneFindingMode.HORIZONTAL   // 模型の床と台に使う
             lightEstimationMode = Config.LightEstimationMode.DISABLED
             updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
         })

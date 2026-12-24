@@ -52,8 +52,9 @@ class CountRenderer(
     val shelf = Shelf()
     /** 裏側の地図も渡すか */
     @Volatile var withMap = true
-    private var racks = emptyList<Rack>() to emptyList<Thing>()
-    private var racksMs = 0L
+    private var things = emptyList<Thing>()
+    private var surfaces = emptyList<Surface>()
+    private var mappedMs = 0L
     private var path = emptyList<Vec3>()
     private var floor: Float? = null
 
@@ -81,7 +82,7 @@ class CountRenderer(
     fun startOver() { anchor?.detach(); clear() }
 
     /** AR を閉じる前に呼ぶ（基準は AR と一緒に消える）。描画が止まっている間だけ、画面のスレッドから呼べる */
-    fun clear() { anchor = null; shelf.clear(); racks = emptyList<Rack>() to emptyList(); path = emptyList(); floor = null }
+    fun clear() { anchor = null; shelf.clear(); things = emptyList(); surfaces = emptyList(); mappedMs = 0L; path = emptyList(); floor = null }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -231,26 +232,28 @@ class CountRenderer(
 
     private fun inset(size: Float) = min(size / 2, 0.05f)
 
-    /** 物の並びから起こした棚と、スマホの位置 */
+    /** 物・水平な面・スマホの位置。測れたものだけを渡す */
     private fun map(s: Session, camera: Camera, a: Anchor, now: List<Shown>): MapState {
         val toShelf = a.pose.inverse()
         val eye = vec(toShelf.transformPoint(camera.pose.translation))
         val forward = vec(toShelf.rotateVector(camera.pose.zAxis.let { z -> floatArrayOf(-z[0], -z[1], -z[2]) }))
         if (path.lastOrNull().let { it == null || it.distanceTo(eye) > STEP } && path.size < MAX_STEPS) path = path + eye
         val t = SystemClock.elapsedRealtime()
-        if (t - racksMs > RACKS_EVERY_MS) {
-            racksMs = t
-            racks = racksOf(shelf.spots.map {
+        if (t - mappedMs > MAP_EVERY_MS) {
+            mappedMs = t
+            things = evened(shelf.spots.map {
                 Thing(it.id, it.at, it.width, it.height, it.photo?.facing ?: it.facing, it.name, it.ignored, it.photo?.thumb, it.photo?.tint ?: 0)
             })
-            // 床は、下の方で一番低い水平な面
-            s.getAllTrackables(Plane::class.java).filter { it.trackingState == TrackingState.TRACKING && it.subsumedBy == null && it.type == Plane.Type.HORIZONTAL_UPWARD_FACING }
-                .map { vec(toShelf.transformPoint(it.centerPose.translation)).y }.filter { eye.y - it in 0.7f..2.2f }.minOrNull()?.let { floor = it }
+            val flat = s.getAllTrackables(Plane::class.java).filter { it.trackingState == TrackingState.TRACKING && it.subsumedBy == null && it.type == Plane.Type.HORIZONTAL_UPWARD_FACING }
+                .map { p ->
+                    val out = toShelf.compose(p.centerPose); val xz = p.polygon
+                    Surface(out.ty(), List(xz.remaining() / 2) { vec(out.transformPoint(floatArrayOf(xz.get(2 * it), 0f, xz.get(2 * it + 1)))) })
+                }.filter { it.edge.size >= 3 }
+            // 床は、一番低い面。机を床と間違えないように、構えた高さから1m以上低い所だけ
+            floor = flat.minOfOrNull { it.y }?.takeIf { y -> path.maxOf { it.y } - y in 1f..2.2f }
+            surfaces = flat.filter { f -> floor.let { it == null || f.y - it > 0.1f } }
         }
-        // 床が見つかるまでは、手の高さから見当を付ける
-        val lowest = shelf.spots.minOfOrNull { it.at.y - it.height / 2 } ?: eye.y
-        val ground = min(floor ?: (path[0].y - HAND), lowest)
-        return MapState(racks.first, racks.second, now.mapNotNullTo(HashSet()) { shelf.spotOf(it.id)?.id }, path, ground, eye, forward)
+        return MapState(things, surfaces, floor, now.mapNotNullTo(HashSet()) { shelf.spotOf(it.id)?.id }, path, eye, forward)
     }
 
     /** 触れた物の場所。認識が続いている物は追跡の番号、途切れた物は負の番号で来る */
@@ -269,8 +272,6 @@ class CountRenderer(
         const val THUMB = 160f
         const val STEP = 0.15f
         const val MAX_STEPS = 2000
-        const val RACKS_EVERY_MS = 500L
-        /** スマホを構える高さの見当 */
-        const val HAND = 1.35f
+        const val MAP_EVERY_MS = 500L
     }
 }

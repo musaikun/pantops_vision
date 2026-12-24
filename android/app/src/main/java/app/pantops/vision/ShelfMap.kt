@@ -3,12 +3,20 @@ package app.pantops.vision
 import android.graphics.Bitmap
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
-/** 裏側の地図。位置は棚の基準から見たもの（m）。[seen] は今写っている物、[path] は歩いた跡、[floor] は床の高さ */
+/**
+ * 裏側の地図。位置は数え始めの基準から見たもの（m）。測れたものだけを入れる。
+ * [surfaces] は ARCore が見つけた水平な面（机・台・棚板など）、[floor] は床の高さ（見つかるまで null）、
+ * [seen] は今写っている物、[path] は歩いた跡
+ */
 class MapState(
-    val racks: List<Rack>, val loose: List<Thing>, val seen: Set<Int>, val path: List<Vec3>, val floor: Float, val eye: Vec3, val forward: Vec3,
+    val things: List<Thing>, val surfaces: List<Surface>, val floor: Float?, val seen: Set<Int>, val path: List<Vec3>, val eye: Vec3, val forward: Vec3,
 )
+
+/** 水平な面。[edge] はふちの点を順に並べたもの */
+class Surface(val y: Float, val edge: List<Vec3>)
 
 /** [tint] は写真のだいたいの色 */
 data class Thing(
@@ -49,4 +57,25 @@ fun cornersOf(t: Thing): List<Vec3> {
         val x = t.at.x + f.x * d; val z = t.at.z + f.z * d
         listOf(Vec3(x - rx, t.at.y + up, z - rz), Vec3(x + rx, t.at.y + up, z + rz), Vec3(x + rx, t.at.y - up, z + rz), Vec3(x - rx, t.at.y - up, z - rz))
     }
+}
+
+fun across(p: Vec3, into: Vec3) = -into.z * p.x + into.x * p.z
+fun depth(p: Vec3, into: Vec3) = into.x * p.x + into.z * p.z
+
+/** 物の向きは写した向きなので、隣どうしでばらつく。近くの物の平均にそろえる */
+fun evened(things: List<Thing>) = things.map { t ->
+    val near = things.filter { it.at.distanceTo(t.at) < 0.3f }
+    val x = near.sumOf { it.facing.x.toDouble() }.toFloat(); val z = near.sumOf { it.facing.z.toDouble() }.toFloat()
+    if (hypot(x, z) < 0.3f * near.size) t else t.copy(facing = level(Vec3(x, 0f, z)))
+}
+
+/** 近くにある同じ名前の物をまとめる。名前の無い物は入れない */
+fun sameNames(things: List<Thing>): List<List<Thing>> {
+    val groups = ArrayList<MutableList<Thing>>()
+    for (t in things) if (t.name != null && !t.ignored) {
+        val near = groups.filter { g -> g[0].name == t.name && g.any { it.at.distanceTo(t.at) < 0.3f } }
+        groups.removeAll(near.toSet())
+        groups += near.flatten().toMutableList().also { it += t }
+    }
+    return groups
 }

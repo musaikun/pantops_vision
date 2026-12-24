@@ -31,4 +31,18 @@ class ShelfMapTest {
         assertEquals(Vec3(0.03f, -0.06f, -0.97f), c[2])
         assertEquals(-1.03f, c[4].z, 1e-5f)
     }
+
+    private fun can(id: Int, x: Float, name: String?, turn: Float = 0f) = Thing(id, Vec3(x, 0f, -1f), 0.066f, 0.12f, level(Vec3(turn, 0f, -1f)), name, false)
+
+    @Test fun 隣どうしの向きのばらつきをならす() {
+        val f = evened(listOf(can(1, 0f, null, 0.3f), can(2, 0.1f, null, -0.3f), can(3, 3f, null, 1f)))
+        assertEquals(0f, f[0].facing.x, 1e-4f)
+        assertEquals(0f, f[1].facing.x, 1e-4f)
+        assertTrue(f[2].facing.x > 0.5f)   // 離れた物には引かれない
+    }
+
+    @Test fun 近くの同じ名前だけをまとめる() {
+        val g = sameNames(listOf(can(1, 0f, "茶"), can(2, 0.4f, "茶"), can(3, 0.2f, "茶"), can(4, 0.1f, "水"), can(5, 2f, "茶"), can(6, 0.3f, null)))
+        assertEquals(listOf(1, 1, 3), g.map { it.size }.sorted())
+    }
 }

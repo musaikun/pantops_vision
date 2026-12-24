@@ -19,12 +19,9 @@ import android.widget.FrameLayout
 import androidx.core.graphics.ColorUtils
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 
-/** 店の模型。棚と物、スマホを持った人を立体で見せる。なぞると回り、2本の指で広げると寄る。触れると大きく、もう一度触れると小さくなる */
+/** 測れたものだけの模型。物・水平な面・スマホの位置を立体で見せる。なぞると回り、2本の指で広げると寄る。触れると大きく、もう一度触れると小さくなる */
 class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     private var state: MapState? = null
     private var shownMs = 0L
@@ -103,17 +100,16 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         return true
     }
 
-    /** 人と近くの棚が入るように、中心と広さを少しずつ合わせる */
+    /** スマホと近くの物が入るように、中心と広さを少しずつ合わせる */
     private fun aim(s: MapState) {
-        val body = Vec3(s.eye.x, s.floor + 0.8f, s.eye.z)
-        val all = (s.racks.flatMap { it.things } + s.loose).map { it.at }.filter { it.distanceTo(s.eye) < 5f } + body
-        val want = Vec3((all.minOf { it.x } + all.maxOf { it.x }) / 2, s.floor + 0.75f, (all.minOf { it.z } + all.maxOf { it.z }) / 2)
+        val all = s.things.map { it.at }.filter { it.distanceTo(s.eye) < 5f } + s.eye
+        val want = Vec3((all.minOf { it.x } + all.maxOf { it.x }) / 2, (all.minOf { it.y } + all.maxOf { it.y }) / 2, (all.minOf { it.z } + all.maxOf { it.z }) / 2)
         val old = pivot
         fun ease(a: Float, b: Float) = a + (b - a) * 0.08f
         pivot = if (old == null) want else Vec3(ease(old.x, want.x), ease(old.y, want.y), ease(old.z, want.z))
-        val wide = (all.maxOf { it.distanceTo(want) } + 0.4f).coerceIn(1.2f, 5f)
+        val wide = (all.maxOf { it.distanceTo(want) } + 0.25f).coerceIn(0.5f, 5f)
         radius = if (old == null) wide else ease(radius, wide)
-        // 人の斜め後ろから見る。少し向きを変えただけでは回さない。大きく見ている間は止める
+        // スマホの斜め後ろから見る。少し向きを変えただけでは回さない。大きく見ている間は止める
         val now = headingOf(s.forward) + SIDE
         val was = heading
         if (was == null) heading = now else if (small == null) {
@@ -129,13 +125,17 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         val big = small != null
         view = Orbit(at, (heading ?: 0f) + turn, tilt, radius * 2.7f / zoom)
         scale = min(width, height) / 2f
-        ground(canvas, s)
-        val parts = ArrayList<Pair<Float, () -> Unit>>()
-        for (r in s.racks) parts += far(r.point((r.left + r.right) / 2, at.y, r.front + DEEP / 2)) to { rack(canvas, r, s.floor) }
-        for (t in s.loose) parts += far(t.at) to { box(canvas, t) }
-        parts += far(Vec3(s.eye.x, at.y, s.eye.z)) to { person(canvas, s) }
-        parts.sortByDescending { it.first }
-        parts.forEach { it.second() }
+        s.floor?.let { ground(canvas, s, it) }
+        trail(canvas, s)
+        // 上から見下ろすので、低い面から順に重ね、その間に載っている物を遠い順に描けば前後が合う
+        val rest = s.things.sortedByDescending { far(it.at) }.toMutableList()
+        for (f in s.surfaces.sortedBy { it.y }) {
+            val under = rest.filter { it.at.y < f.y }
+            under.forEach { box(canvas, it) }
+            rest.removeAll(under.toSet())
+            surface(canvas, f)
+        }
+        rest.forEach { box(canvas, it) }
         sight(canvas, s)
         if (big) {
             labels(canvas, s)
@@ -162,66 +162,42 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         return true
     }
 
-    private fun ground(canvas: Canvas, s: MapState) {
-        val y = s.floor
-        val all = s.racks.flatMap { r -> listOf(r.point(r.left, y, r.front), r.point(r.right, y, r.front), r.point(r.left, y, r.front + DEEP), r.point(r.right, y, r.front + DEEP)) } +
-            s.loose.map { it.at } + s.path + s.eye
-        val x0 = all.minOf { it.x } - 0.7f; val x1 = all.maxOf { it.x } + 0.7f; val z0 = all.minOf { it.z } - 0.7f; val z1 = all.maxOf { it.z } + 0.7f
+    /** 床の高さは測った値。広さは、物と歩いた跡が入る分だけ描く */
+    private fun ground(canvas: Canvas, s: MapState, y: Float) {
+        val all = s.things.map { it.at } + s.path + s.eye
+        val x0 = all.minOf { it.x } - 0.5f; val x1 = all.maxOf { it.x } + 0.5f; val z0 = all.minOf { it.z } - 0.5f; val z1 = all.maxOf { it.z } + 0.5f
         // カメラの後ろへ回る所だけ省けるように、分けて塗る
         val n = 8
         for (i in 0 until n) for (j in 0 until n) {
             val a = x0 + (x1 - x0) * i / n; val b = x0 + (x1 - x0) * (i + 1) / n + 0.01f; val c = z0 + (z1 - z0) * j / n; val d = z0 + (z1 - z0) * (j + 1) / n + 0.01f
             face(canvas, FLOOR, Vec3(a, y, c), Vec3(b, y, c), Vec3(b, y, d), Vec3(a, y, d))
         }
-        for (r in s.racks) for (k in 1..3) {
-            val m = 0.05f * k
-            face(canvas, 0x0F000000, r.point(r.left - m, y, r.front - m), r.point(r.right + m, y, r.front - m), r.point(r.right + m, y, r.front + DEEP + m), r.point(r.left - m, y, r.front + DEEP + m))
-        }
+    }
+
+    /** 歩いた跡。床が分かれば床に、まだならスマホの高さに描く */
+    private fun trail(canvas: Canvas, s: MapState) {
         line.color = Color.GRAY; line.strokeWidth = 1.5f * dp; line.pathEffect = dash
         path.rewind()
         var on = false
         for (p in s.path) {
-            on = if (!put(Vec3(p.x, y, p.z), quad, 0)) false else { if (on) path.lineTo(quad[0], quad[1]) else path.moveTo(quad[0], quad[1]); true }
+            on = if (!put(Vec3(p.x, s.floor ?: p.y, p.z), quad, 0)) false else { if (on) path.lineTo(quad[0], quad[1]) else path.moveTo(quad[0], quad[1]); true }
         }
         canvas.drawPath(path, line)
         line.pathEffect = null
     }
 
-    /** 奥の物から順に重ねる。前から見るときは背板が先、後ろから見るときは背板が後 */
-    private fun rack(canvas: Canvas, r: Rack, floor: Float) {
-        val u = across(view.eye, r.into); val d = depth(view.eye, r.into)
-        val back = r.front + DEEP
-        val inFront = d < back
-        val shelves = r.boards.size > 1
-        // 下の段が床に近いときだけ、床まで伸ばす。壁の棚は浮かせておく
-        val low = (r.boards.minOrNull() ?: floor).let { if (it - floor < 0.7f) floor else it - THICK }
-        fun panel() {
-            // 手前にある棚は透かして、中と向こう側を見せる
-            face(canvas, if (inFront) shade(0.93f) else 0x66EDEDED, r.point(r.left, r.top, back), r.point(r.right, r.top, back), r.point(r.right, low, back), r.point(r.left, low, back))
+    private fun surface(canvas: Canvas, f: Surface) {
+        for ((down, color) in listOf(0.02f to 0xE6B4B6B9.toInt(), 0f to 0xE6FFFFFF.toInt())) {
+            path.rewind()
+            f.edge.forEachIndexed { i, p ->
+                if (!put(Vec3(p.x, p.y - down, p.z), quad, 0)) return
+                if (i == 0) path.moveTo(quad[0], quad[1]) else path.lineTo(quad[0], quad[1])
+            }
+            path.close()
+            fill.color = color
+            canvas.drawPath(path, fill)
         }
-        fun side(at: Float) = face(canvas, shade(0.86f), r.point(at, r.top, r.front), r.point(at, r.top, back), r.point(at, low, back), r.point(at, low, r.front))
-        if (shelves) {
-            if (inFront) panel()
-            if (u > r.left) side(r.left)
-            if (u < r.right) side(r.right)
-        }
-        val boards = r.boards.sorted()
-        val rest = r.things.sortedByDescending { far(it.at) }
-        fun things(from: Float, to: Float) = rest.filter { it.bottom >= from - 0.001f && it.bottom < to - 0.001f }.sortedBy { (it.bottom * 50).toInt() }.forEach { box(canvas, it) }
-        things(-1e6f, boards.firstOrNull() ?: 1e6f)
-        boards.forEachIndexed { i, y ->
-            face(canvas, shade(1f), r.point(r.left, y, r.front), r.point(r.right, y, r.front), r.point(r.right, y, back), r.point(r.left, y, back))
-            val edge = if (inFront) r.front else back
-            face(canvas, shade(0.8f), r.point(r.left, y, edge), r.point(r.right, y, edge), r.point(r.right, y - THICK, edge), r.point(r.left, y - THICK, edge))
-            things(y, boards.getOrElse(i + 1) { 1e6f })
-        }
-        if (!shelves) return
-        if (u <= r.left) side(r.left)
-        if (u >= r.right) side(r.right)
-        if (!inFront) panel()
     }
-
-    private fun shade(k: Float) = (255 * k).toInt().let { Color.rgb(it, it, it) }
 
     private fun box(canvas: Canvas, t: Thing) {
         val c = cornersOf(t); val f = t.facing
@@ -243,64 +219,23 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         if (matrix.setPolyToPoly(floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h), 0, quad, 0, 4)) canvas.drawBitmap(photo, matrix, picture)
     }
 
-    /** スマホを持った人。スマホの位置と向きは測った値、体は飾り */
-    private fun person(canvas: Canvas, s: MapState) {
-        val f = level(s.forward); val y = s.floor
-        val rx = -f.z; val rz = f.x
-        fun p(side: Float, up: Float, ahead: Float) = Vec3(s.eye.x + f.x * (ahead - 0.4f) + rx * side, y + up, s.eye.z + f.z * (ahead - 0.4f) + rz * side)
-        for (k in 1..4) {
-            path.rewind()
-            var ok = true
-            for (a in 0 until 16) {
-                val t = 2 * PI.toFloat() * a / 16
-                ok = ok && put(p(0.09f * k * cos(t), 0f, 0.09f * k * sin(t)), quad, 0)
-                if (a == 0) path.moveTo(quad[0], quad[1]) else path.lineTo(quad[0], quad[1])
-            }
-            fill.color = 0x16000000
-            if (ok) canvas.drawPath(path, fill)
-        }
-        // 太さのある線を、だんだん細く明るくして重ね、丸みを出す
-        fun body(limbs: List<Triple<Vec3, Vec3, Float>>) {
-            for (k in 0..3) for ((a, b, wide) in limbs) {
-                if (!put(a, quad, 0) || !put(b, quad, 2)) continue
-                val px = wide / out[2] * Orbit.FOCUS * scale
-                line.color = shade(0.58f + 0.04f * k); line.strokeWidth = px * (1 - 0.22f * k)
-                canvas.drawLine(quad[0] - px * 0.05f * k, quad[1], quad[2] - px * 0.05f * k, quad[3], line)
-            }
-        }
-        val hand = s.eye
-        val arms = listOf(
-            Triple(p(0.19f, 1.34f, 0f), p(0.23f, 1.12f, 0.12f), 0.09f), Triple(p(0.23f, 1.12f, 0.12f), hand, 0.07f),
-            Triple(p(-0.19f, 1.34f, 0f), p(-0.22f, 1.08f, 0f), 0.09f), Triple(p(-0.22f, 1.08f, 0f), p(-0.21f, 0.85f, 0.04f), 0.07f),
-        )
-        val trunk = listOf(
-            Triple(p(0.09f, 0.88f, 0f), p(0.1f, 0.05f, 0.03f), 0.15f), Triple(p(-0.09f, 0.88f, 0f), p(-0.1f, 0.05f, -0.03f), 0.15f),
-            Triple(p(-0.07f, 1.3f, 0f), p(-0.056f, 0.9f, 0f), 0.24f), Triple(p(0.07f, 1.3f, 0f), p(0.056f, 0.9f, 0f), 0.24f),
-            Triple(p(0f, 1.45f, 0f), p(0f, 1.35f, 0f), 0.1f), Triple(p(0f, 1.6f, 0.01f), p(0f, 1.56f, 0.02f), 0.2f),
-        )
-        val fromBack = view.forward.x * f.x + view.forward.z * f.z > 0
-        if (fromBack) phone(canvas, s)
-        body(if (fromBack) arms + trunk else trunk + arms)
-        if (!fromBack) phone(canvas, s)
-    }
-
-    private fun phone(canvas: Canvas, s: MapState) {
-        val f = level(s.forward); val e = s.eye; val x = -f.z * 0.04f; val z = f.x * 0.04f
-        face(canvas, 0xFF202124.toInt(), Vec3(e.x - x, e.y + 0.08f, e.z - z), Vec3(e.x + x, e.y + 0.08f, e.z + z), Vec3(e.x + x, e.y - 0.08f, e.z + z), Vec3(e.x - x, e.y - 0.08f, e.z - z))
-    }
-
-    /** スマホから、今写っている物への線 */
+    /** スマホの位置と向き、今写っている物への線 */
     private fun sight(canvas: Canvas, s: MapState) {
-        val l = FloatArray(4)
-        if (!put(s.eye, l, 0)) return
+        val l = FloatArray(4); val e = s.eye; val f = s.forward
+        if (!put(e, l, 0)) return
         line.color = 0x992962FF.toInt(); line.strokeWidth = dp
-        for (t in s.racks.flatMap { it.things } + s.loose) if (t.id in s.seen && put(t.at, l, 2)) canvas.drawLines(l, line)
+        for (t in s.things) if (t.id in s.seen && put(t.at, l, 2)) canvas.drawLines(l, line)
+        line.color = PHONE; line.strokeWidth = 3 * dp
+        if (put(Vec3(e.x + f.x * 0.12f, e.y + f.y * 0.12f, e.z + f.z * 0.12f), l, 2)) canvas.drawLines(l, line)
+        fill.color = Color.WHITE
+        canvas.drawCircle(l[0], l[1], 6.5f * dp, fill)
+        fill.color = PHONE
+        canvas.drawCircle(l[0], l[1], 5 * dp, fill)
     }
 
-    /** 同じ段に並ぶ同じ品目に、まとめて名前と数を付ける。重なるときは手前の1つだけ */
+    /** 近くの同じ品目に、まとめて名前と数を付ける。重なるときは手前の1つだけ */
     private fun labels(canvas: Canvas, s: MapState) {
-        val groups = s.racks.filter { depth(view.eye, it.into) < it.front }.flatMap { r -> r.things.filter { it.name != null && !it.ignored }.groupBy { it.name to (it.bottom * 100).toInt() }.values } +
-            s.loose.filter { it.name != null && !it.ignored }.map { listOf(it) }
+        val groups = sameNames(s.things)
         val taken = ArrayList<RectF>()
         for (g in groups.sortedBy { far(it[0].at) }) {
             val mid = g.minBy { t -> g.sumOf { it.at.distanceTo(t.at).toDouble() } }
@@ -320,9 +255,7 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     private companion object {
         const val TILT = 0.55f
         const val SIDE = 0.55f
-        /** 棚の奥行きは見えないので、よくある大きさにしておく */
-        const val DEEP = 0.4f
-        const val THICK = 0.03f
+        val PHONE = 0xFF2962FF.toInt()
         val BACK = 0xFFD5D6D8.toInt()
         val FLOOR = 0xFFF4F4F5.toInt()
     }
