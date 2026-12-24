@@ -10,8 +10,8 @@ android {
         applicationId = "app.pantops.vision"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.3.1"
         // 実機は arm64。エミュレータで試すときは -Pabi=x86_64
         ndk { abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a") }
     }
@@ -59,6 +59,8 @@ dependencies {
     implementation("androidx.core:core:1.17.0")
     implementation("androidx.activity:activity:1.11.0")
     implementation("com.google.ai.edge.litert:litert:2.5.0")
+    // これが無いと GPU が見つからず、黙って CPU で動く
+    implementation("com.google.ai.edge.litert:litert-gpu:2.5.0")
     implementation("com.google.ar:core:1.58.0")
     testImplementation("junit:junit:4.13.2")
 }
