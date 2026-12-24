@@ -15,7 +15,6 @@
     <string name="point_at">棚の物にカメラを向けてください</string>
     <string name="count_line">%1$s　%2$d</string>
     <string name="preparing">認識の準備中…</string>
-    <string name="speed">v%5$s　枠 %1$dコマ/秒　認識 %2$s・%3$dミリ秒　見分け %4$dミリ秒</string>
     <string name="needs_camera">カメラの許可が要ります</string>
     <string name="open_settings">設定を開く</string>
     <string name="camera_failed">カメラを開けません: %1$s</string>
@@ -45,7 +44,7 @@
     <string name="search_items">品目を探す</string>
     <string name="similar_item">近い: %1$s</string>
     <string name="new_item">「%1$s」を新しく使う</string>
-    <string name="items">品目</string>
+    <string name="items">品目の一覧を読み込む</string>
     <string name="load_items">一覧を読み込む</string>
     <string name="no_items">品目の一覧はまだありません</string>
     <string name="items_loaded">品目の一覧 %1$d件</string>
@@ -56,13 +55,14 @@
     <string name="use_items">%1$d件の品目を使う</string>
     <string name="use">これを使う</string>
     <string name="file_too_big">ファイルが大きすぎます</string>
-    <string name="count_shelf">棚を数える</string>
-    <string name="count_how">棚に沿ってゆっくり動かしてください</string>
-    <string name="end">終える</string>
-    <string name="go_on">続ける</string>
     <string name="total">合計</string>
-    <string name="result_note">終えると、この合計は消えます。奥に隠れた物は入っていません。</string>
     <string name="do_not_count">数えない</string>
     <string name="no_depth">この機種は深度に非対応です。位置が決まりにくくなります</string>
-    <string name="place_lost">空間の基準を失いました。終えて、数え直してください</string>
+    <string name="place_lost">空間の基準を失いました。「最初から数える」を押してください</string>
+    <string name="menu">メニュー</string>
+    <string name="start_over">最初から数える</string>
+    <string name="clear_counts">今までに数えた物が消えます</string>
+    <string name="clear">消して進む</string>
+    <string name="camera_busy">カメラが使えません。ほかのアプリを閉じてください</string>
+    <string name="no_ar">AR を使えないので、今写っている物だけを数えます</string>
 </resources>

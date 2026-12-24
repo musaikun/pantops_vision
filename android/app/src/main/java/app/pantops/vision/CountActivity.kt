@@ -1,87 +1,58 @@
 package app.pantops.vision
 
-import android.Manifest
 import android.app.AlertDialog
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.opengl.GLSurfaceView
 import android.os.Bundle
 import android.util.Log
-import android.view.View
-import android.view.ViewGroup
-import android.view.WindowManager
-import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import com.google.ar.core.Session
 import com.google.ar.core.exceptions.CameraNotAvailableException
 import com.google.ar.core.exceptions.UnavailableException
-import com.google.ar.core.exceptions.UnavailableUserDeclinedInstallationException
-import java.io.File
 
-/** 棚を動かしながら数える画面。空間の位置で覚えるので、通り過ぎても戻っても1つの物は1回だけ数える */
-class CountActivity : ComponentActivity() {
+/** 開くとすぐ数え始める画面。空間の位置で覚えるので、通り過ぎても戻っても1つの物は1回だけ数える */
+class CountActivity : VisionActivity() {
     private lateinit var gl: GLSurfaceView
     private lateinit var renderer: CountRenderer
-    private lateinit var vision: Vision
-    private lateinit var overlay: TrackOverlay
-    private lateinit var counts: TextView
-    private lateinit var status: TextView
-    private lateinit var catalog: Catalog
     private var session: Session? = null
     private var running = false
     private var installAsked = false
-    private var asking = false
     private var lost = false
+    private var measuring = false
     @Volatile private var speed: Vision.Speed? = null
-    private var failure: String? = null
     private var last: CountState? = null
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setContentView(R.layout.activity_count)
-        overlay = findViewById(R.id.overlay)
-        counts = findViewById(R.id.counts)
-        status = findViewById(R.id.status)
-        val bottom = findViewById<View>(R.id.bottom)
-        fillScreen { top, end ->
-            val dp = resources.displayMetrics.density
-            (counts.layoutParams as ViewGroup.MarginLayoutParams).topMargin = (top + 12 * dp).toInt()
-            counts.requestLayout()
-            overlay.labelTop = top.toFloat()
-            bottom.setPadding(bottom.paddingLeft, 0, bottom.paddingRight, (end + 8 * dp).toInt())
-        }
-        catalog = Catalog(File(filesDir, "catalog.txt"))
-        gl = findViewById(R.id.gl)
+    override fun cameraView() = gl
+
+    override fun createVision(onError: (Exception) -> Unit): Vision {
+        gl = GLSurfaceView(this)
         renderer = CountRenderer(
             rotation = { @Suppress("DEPRECATION") windowManager.defaultDisplay.rotation },
             vision = { vision }, onState = { s -> runOnUiThread { show(s) } },
         )
-        vision = Vision(this, Models(this), { gl.queueEvent(it) }, { items, sp -> renderer.onItems(items); speed = sp }) { e ->
-            runOnUiThread { failure = getString(R.string.detect_failed, e.message ?: e.javaClass.simpleName) }
-        }
         gl.preserveEGLContextOnPause = true
         gl.setEGLContextClientVersion(2)
         gl.setRenderer(renderer)
-        overlay.onPick = ::askName
-        findViewById<View>(R.id.finish).setOnClickListener { showResult() }
+        return Vision(this, models, { gl.queueEvent(it) }, { items, sp -> renderer.onItems(items); speed = sp }, onError)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        counts.setOnClickListener { showTotal() }
+        // 戻る操作で画面を捨てると、数えた物が消える。後ろへ回すだけにする
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() = showResult()
+            override fun handleOnBackPressed() { moveTaskToBack(true) }
         })
     }
 
-    override fun onResume() {
-        super.onResume()
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) { leave(); return }
+    override fun startCamera() {
         val s = session ?: open() ?: return
         try {
             s.resume()
         } catch (e: CameraNotAvailableException) {
-            fail("カメラが使えません。ほかのアプリを閉じてください", e)
+            Log.w(TAG, "カメラを開けない", e)
+            tell(getString(R.string.camera_busy))
             return
         }
         running = true
@@ -97,82 +68,100 @@ class CountActivity : ComponentActivity() {
             if (s != null && !s.hasDepth) Toast.makeText(this, R.string.no_depth, Toast.LENGTH_LONG).show()
             session = s
             return s
-        } catch (e: UnavailableUserDeclinedInstallationException) {
-            fail("棚を数えるには Google Play Services for AR が要ります", e)
         } catch (e: UnavailableException) {
-            fail("この端末では棚を数える機能を使えません", e)
+            // 対応していない、または導入を断った。位置なしで続ける
+            Log.w(TAG, "AR を使えない", e)
+            Toast.makeText(this, R.string.no_ar, Toast.LENGTH_LONG).show()
+            startActivity(Intent(this, FlatActivity::class.java))
+            finish()
+            return null
         }
-        return null
     }
 
     override fun onPause() {
         super.onPause()
-        if (!running) return
-        running = false
-        // 描画を止めてから AR を止める
-        gl.onPause()
-        session?.pause()
+        if (running) {
+            running = false
+            // 描画を止めてから AR を止める
+            gl.onPause()
+            session?.pause()
+        }
+        if (measuring) {
+            // 測定の画面も AR を使う。取り合わないように閉じておく。描画は止まっているので、ここで触ってよい
+            measuring = false
+            renderer.session = null
+            renderer.clear()
+            session?.close()
+            session = null
+        }
     }
 
     override fun onDestroy() {
+        super.onDestroy()
         renderer.session = null
-        vision.close()
         session?.close()
         session = null
-        super.onDestroy()
-    }
-
-    private fun fail(message: String, e: Exception) {
-        Log.e("Vision", message, e)
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-        leave()
-    }
-
-    /** 認識モデルを2つの画面で同時に持たないように、前の画面は閉じてある。戻るときは開き直す */
-    private fun leave() {
-        startActivity(Intent(this, DetectActivity::class.java))
-        finish()
     }
 
     private fun show(s: CountState) {
         last = s
         overlay.show(s.items)
         val lines = lines(s)
-        counts.text = if (lines.isEmpty()) getString(R.string.count_how) else lines.joinToString("\n")
-        if (s.lost && !lost) {
-            lost = true
-            Toast.makeText(this, R.string.place_lost, Toast.LENGTH_LONG).show()
-        }
+        counts.text = if (lines.isEmpty()) getString(R.string.point_at) else lines.joinToString("\n")
+        if (s.lost && !lost) Toast.makeText(this, R.string.place_lost, Toast.LENGTH_LONG).show()
+        lost = s.lost
         val sp = speed
-        status.text = failure ?: when {
+        tell(when {
             s.lost -> getString(R.string.place_lost)
             !s.tracking -> reasonText(s.reason)
             sp == null || sp.detectMs == 0L -> getString(R.string.preparing)
-            else -> getString(R.string.speed, sp.framesPerSecond, sp.how, sp.detectMs, sp.lookMs, BuildConfig.VERSION_NAME)
-        }
+            else -> null
+        })
     }
 
     private fun lines(s: CountState) = s.totals.map { (name, n) -> getString(R.string.count_line, name, n) } +
         if (s.unknown > 0) listOf(getString(R.string.unknown, s.unknown)) else emptyList()
 
-    /** 続きからは数えられないので、終える前に結果を見せる */
-    private fun showResult() {
-        val s = last
-        val lines = s?.let(::lines).orEmpty()
-        if (lines.isEmpty()) { leave(); return }
-        AlertDialog.Builder(this).setTitle(R.string.total).setMessage(lines.joinToString("\n") + "\n\n" + getString(R.string.result_note))
-            .setPositiveButton(R.string.go_on, null)
-            .setNeutralButton(R.string.copy) { _, _ ->
-                val text = s!!.totals.joinToString("\n") { (name, n) -> "$name\t$n" }
-                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("個数", text))
-                Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton(R.string.end) { _, _ -> leave() }.show()
+    override fun menu() = listOf<Pair<Int, () -> Unit>>(
+        R.string.total to ::showTotal, R.string.start_over to ::askStartOver, R.string.open_measure to ::openMeasure,
+    )
+
+    override fun speedText() = speed?.let {
+        "枠 ${it.framesPerSecond}コマ/秒、認識 ${it.how}・${it.detectMs}ミリ秒、見分け ${it.lookMs}ミリ秒、数えた物 ${last?.let { s -> s.totals.sumOf { t -> t.second } + s.unknown } ?: 0}"
+    }.orEmpty()
+
+    private fun showTotal() {
+        val s = last ?: return
+        val lines = lines(s)
+        if (lines.isEmpty()) return
+        AlertDialog.Builder(this).setTitle(R.string.total).setMessage(lines.joinToString("\n"))
+            .setPositiveButton(R.string.close, null)
+            .setNeutralButton(R.string.copy) { _, _ -> copy(s.totals.joinToString("\n") { (name, n) -> "$name\t$n" }) }
+            .setNegativeButton(R.string.start_over) { _, _ -> askStartOver() }.show()
+    }
+
+    private fun askStartOver() = confirmClear { gl.queueEvent { renderer.startOver() } }
+
+    private fun openMeasure() = confirmClear {
+        measuring = true
+        startActivity(Intent(this, StartActivity::class.java))
+    }
+
+    /** 数えた物が消える操作の前に確かめる。まだ無ければそのまま進む */
+    private fun confirmClear(go: () -> Unit) {
+        if (last?.let(::lines).isNullOrEmpty()) { go(); return }
+        AlertDialog.Builder(this).setMessage(R.string.clear_counts)
+            .setPositiveButton(R.string.clear) { _, _ -> go() }
+            .setNegativeButton(R.string.cancel, null).show()
     }
 
     /** 触れた物の名前を選ぶ。数えたくない物は外せる */
-    private fun askName(item: Shown) {
+    override fun askName(item: Shown) {
         if (asking) return
+        if (!models.canTell) {
+            Toast.makeText(this, R.string.still_fetching, Toast.LENGTH_LONG).show()
+            return
+        }
         asking = true
         val look = PendingLook()
         val picker = ItemPicker(this, item.name, catalog.names)
@@ -186,7 +175,7 @@ class CountActivity : ComponentActivity() {
             onSkip = if (spot == null || item.state == State.IGNORED) null else {
                 { gl.queueEvent { renderer.spotFor(spot)?.ignored = true } }
             },
-            onLoad = null, onClosed = { asking = false },
+            onLoad = ::askCatalog, onClosed = { asking = false },
         )
         vision.pick(item, names = { taught -> runOnUiThread { picker.addTaught(taught) } }) { v, similar ->
             // 枠の無い物は、今そこに写っている物と限らないので、見た目は覚えない

@@ -98,6 +98,8 @@ class Shelf {
 
     private fun reach(spot: Spot, s: Sighting) = (max(spot.size, s.size) / 2).coerceIn(0.02f, 0.15f)
 
+    fun clear() { all.clear(); bound.clear(); pending.clear() }
+
     fun choose(spot: Spot, name: String) { spot.name = name; spot.chosen = true; spot.ignored = false }
 
     /** 新しく教わった後、まだ名前の無い物を見直す。もう写っていない物にも名前が付く */

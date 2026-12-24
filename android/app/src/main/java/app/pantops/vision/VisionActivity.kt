@@ -17,6 +17,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -37,28 +38,41 @@ import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.min
 
-/** カメラに写った物の名前と個数を、その場で出す。確定の操作は無い。物に触れると品目を選べる */
-class DetectActivity : ComponentActivity() {
-    private lateinit var counts: TextView
+/**
+ * 棚卸の画面の土台。認識モデルの取得、品目の一覧、更新、許可を受け持つ。
+ * カメラの使い方だけが違う: [CountActivity] は空間の位置で数える。AR を使えない端末では [FlatActivity]
+ */
+abstract class VisionActivity : ComponentActivity() {
+    protected lateinit var counts: TextView
     private lateinit var status: TextView
-    private lateinit var overlay: TrackOverlay
+    protected lateinit var overlay: TrackOverlay
     private lateinit var allow: Button
     private lateinit var update: Button
     private lateinit var fetch: Button
-    private lateinit var vision: Vision
-    private lateinit var models: Models
-    private lateinit var catalog: Catalog
+    protected lateinit var vision: Vision
+    protected lateinit var models: Models
+    protected lateinit var catalog: Catalog
     private lateinit var updater: Updater
     private val network = Executors.newFixedThreadPool(2)
     private var progress: String? = null   // 取得の進み具合。あるあいだは下の行に出す
+    private var failure: String? = null
     private var fetching = false
     private var checkedMs = 0L
-    private var pixels = ByteArray(0)
-    private var cameraStarted = false
-    private var asking = false
+    protected var asking = false
+
+    /** 映像を出す部品。画面のいちばん下に敷く */
+    protected abstract fun cameraView(): View
+    protected abstract fun createVision(onError: (Exception) -> Unit): Vision
+    /** カメラの許可があるとき、画面が前に出るたびに呼ぶ */
+    protected abstract fun startCamera()
+    protected abstract fun askName(item: Shown)
+    /** 画面ごとのメニュー。題と、押したときの動き */
+    protected abstract fun menu(): List<Pair<Int, () -> Unit>>
+    /** 診断に足す、今の速さ */
+    protected abstract fun speedText(): String
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) startCamera() else showNeedsCamera()
+        if (!ok) showNeedsCamera()
     }
 
     private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -68,7 +82,7 @@ class DetectActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setContentView(R.layout.activity_detect)
+        setContentView(R.layout.activity_main)
         counts = findViewById(R.id.counts)
         status = findViewById(R.id.status)
         overlay = findViewById(R.id.overlay)
@@ -87,23 +101,15 @@ class DetectActivity : ComponentActivity() {
         catalog = Catalog(File(filesDir, "catalog.txt"))
         updater = Updater(this) { message -> updateFailed(message) }
         updater.start()
-        vision = Vision(this, models, onItems = ::onItems) { e ->
-            runOnUiThread { status.text = getString(R.string.detect_failed, e.message ?: e.javaClass.simpleName) }
+        vision = createVision { e ->
+            runOnUiThread { failure = getString(R.string.detect_failed, e.message ?: e.javaClass.simpleName); tell(null) }
         }
+        findViewById<FrameLayout>(R.id.camera).addView(cameraView())
         overlay.onPick = ::askName
         allow.setOnClickListener {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
         }
-        status.setOnClickListener { showDiagnosis() }
-        findViewById<View>(R.id.items).setOnClickListener { askCatalog() }
-        findViewById<View>(R.id.count).setOnClickListener {
-            if (!hasCamera()) return@setOnClickListener
-            if (!models.canFind || !models.canTell) { Toast.makeText(this, R.string.still_fetching, Toast.LENGTH_LONG).show(); return@setOnClickListener }
-            // 認識モデルを2つの画面で同時に持つと重いので、こちらは閉じる
-            startActivity(Intent(this, CountActivity::class.java))
-            finish()
-        }
-        findViewById<View>(R.id.measure).setOnClickListener { startActivity(Intent(this, StartActivity::class.java)) }
+        findViewById<View>(R.id.menu).setOnClickListener { showMenu() }
         if (!hasCamera()) askCamera.launch(Manifest.permission.CAMERA)
     }
 
@@ -111,7 +117,28 @@ class DetectActivity : ComponentActivity() {
         super.onStart()
         fetchModels(askFirst = isMetered(this))
         checkUpdate()
-        if (hasCamera()) startCamera()   // 設定の画面で許可して戻ってきたときもここで始まる
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!hasCamera()) return   // 設定の画面で許可して戻ってきたときは、ここから先へ進む
+        allow.visibility = View.GONE
+        startCamera()
+    }
+
+    private fun showMenu() {
+        val all = menu() + listOf<Pair<Int, () -> Unit>>(R.string.items to ::askCatalog, R.string.diagnosis to ::showDiagnosis)
+        AlertDialog.Builder(this).setItems(all.map { getString(it.first) }.toTypedArray()) { _, i -> all[i].second() }.show()
+    }
+
+    /** 困ったときだけ下の行に出す。普段は空けておく */
+    protected fun tell(message: String?) {
+        status.text = failure ?: progress ?: message ?: ""
+    }
+
+    protected fun copy(text: String) {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, text))
+        Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
     }
 
     /** 認識モデルを取る（最初の1回だけ）。モバイル回線のときは、押してもらってから始める */
@@ -161,14 +188,11 @@ class DetectActivity : ComponentActivity() {
             }
             val soc = if (Build.VERSION.SDK_INT >= 31) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}" else Build.HARDWARE
             val text = "v${BuildConfig.VERSION_NAME}\n${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} / $soc\n" +
-                "${Report.text()}\n---\n$log"
+                "${speedText()}\n${Report.text()}\n---\n$log"
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 AlertDialog.Builder(this).setTitle(R.string.diagnosis).setMessage(text)
-                    .setPositiveButton(R.string.copy) { _, _ ->
-                        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("診断", text))
-                        Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
-                    }
+                    .setPositiveButton(R.string.copy) { _, _ -> copy(text) }
                     .setNegativeButton(R.string.close, null).show()
             }
         }
@@ -176,7 +200,7 @@ class DetectActivity : ComponentActivity() {
 
     private fun say(s: String?) {
         progress = s
-        if (s != null) status.text = s
+        tell(null)
     }
 
     private fun checkUpdate() {
@@ -211,7 +235,7 @@ class DetectActivity : ComponentActivity() {
         if (message.isNotEmpty()) Toast.makeText(this, getString(R.string.update_failed, message), Toast.LENGTH_LONG).show()
     }
 
-    private fun hasCamera() =
+    protected fun hasCamera() =
         ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
     private fun showNeedsCamera() {
@@ -219,93 +243,8 @@ class DetectActivity : ComponentActivity() {
         allow.visibility = View.VISIBLE
     }
 
-    private fun startCamera() {
-        if (cameraStarted) return
-        cameraStarted = true
-        allow.visibility = View.GONE
-        status.setText(R.string.preparing)
-        val future = ProcessCameraProvider.getInstance(this)
-        future.addListener({
-            if (isDestroyed) return@addListener
-            try {
-                bind(future.get())
-            } catch (e: Exception) {
-                Log.e(TAG, "カメラを開けない", e)
-                status.text = getString(R.string.camera_failed, e.message ?: e.javaClass.simpleName)
-            }
-        }, ContextCompat.getMainExecutor(this))
-    }
-
-    private fun bind(provider: ProcessCameraProvider) {
-        // 映像と認識を同じ 16:9 にそろえる。違うと枠がずれる。4:3 だと縦長の画面で左右が大きく切れる
-        val ratio = AspectRatioStrategy(AspectRatio.RATIO_16_9, AspectRatioStrategy.FALLBACK_RULE_AUTO)
-        val preview = Preview.Builder()
-            .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(ratio).build())
-            .build()
-        preview.surfaceProvider = findViewById<PreviewView>(R.id.preview).surfaceProvider
-        val analysis = ImageAnalysis.Builder()
-            .setResolutionSelector(
-                ResolutionSelector.Builder().setAspectRatioStrategy(ratio)
-                    .setResolutionStrategy(ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
-                    .build(),
-            )
-            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-            .setOutputImageRotationEnabled(true)
-            .build()
-        analysis.setAnalyzer(vision.camera) { image -> image.use { analyze(it) } }
-        provider.unbindAll()
-        provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-    }
-
-    private fun analyze(image: ImageProxy) {
-        val plane = image.planes[0]
-        val size = plane.buffer.remaining()
-        if (pixels.size != size) pixels = ByteArray(size)
-        plane.buffer.get(pixels)
-        if (overlay.width == 0 || overlay.height == 0) return
-        // 画面に見えている真ん中だけを使う。見えない所の物は数えない
-        val w = min(image.width, image.height * overlay.width / overlay.height)
-        val h = min(image.height, image.width * overlay.height / overlay.width)
-        vision.onFrame(Frame(pixels, plane.rowStride, (image.width - w) / 2, (image.height - h) / 2, w, h))
-    }
-
-    private fun onItems(items: List<Shown>, speed: Vision.Speed) = runOnUiThread {
-        overlay.show(items)
-        val unknown = items.count { it.name == null }
-        counts.text = if (items.isEmpty()) getString(R.string.point_at)
-        else (
-            countByName(items).map { (name, n) -> getString(R.string.count_line, name, n) } +
-                if (unknown > 0) listOf(getString(R.string.unknown, unknown)) else emptyList()
-            ).joinToString("\n")
-        status.text = progress ?: if (speed.detectMs == 0L) getString(R.string.preparing)
-        else getString(R.string.speed, speed.framesPerSecond, speed.how, speed.detectMs, speed.lookMs, BuildConfig.VERSION_NAME)
-    }
-
-    /** 触れた物の品目を、一覧から選んでもらう。選んだ名前は、似た見た目の物すべてに付く */
-    private fun askName(item: Shown) {
-        if (asking) return
-        if (!models.canTell) {
-            Toast.makeText(this, R.string.still_fetching, Toast.LENGTH_LONG).show()
-            return
-        }
-        asking = true
-        val look = PendingLook()
-        val picker = ItemPicker(this, item.name, catalog.names)
-        picker.show(
-            onPick = { name -> look.whenReady { vision.teach(item.id, name, it) } },
-            onForget = vision::forget, onLoad = ::askCatalog, onClosed = { asking = false },
-        )
-        vision.pick(item, names = { taught -> runOnUiThread { picker.addTaught(taught) } }) { v, similar ->
-            runOnUiThread {
-                if (v == null) Toast.makeText(this, R.string.cannot_learn, Toast.LENGTH_LONG).show()
-                else { look.set(v); picker.setSimilar(similar) }
-            }
-        }
-    }
-
     /** 品目の一覧を読み込む。pantops の棚卸CSVか、コピーした一覧 */
-    private fun askCatalog() {
+    protected fun askCatalog() {
         val n = catalog.names.size
         AlertDialog.Builder(this)
             .setTitle(if (n == 0) getString(R.string.no_items) else getString(R.string.items_loaded, n))
@@ -366,8 +305,8 @@ class DetectActivity : ComponentActivity() {
         network.shutdownNow()
     }
 
-    private companion object {
-        const val TAG = "DetectActivity"
+    protected companion object {
+        const val TAG = "Vision"
         const val MAX_FILE = 5_000_000
         val LOG_WORDS = listOf("litert", "tflite", "ml_drift", "opencl", "OnDevice")
     }

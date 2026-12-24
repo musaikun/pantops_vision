@@ -61,6 +61,12 @@ class CountRenderer(
     /** 認識の結果。GL のスレッドで呼ばれる */
     fun onItems(items: List<Shown>) { this.items = items }
 
+    /** 最初から数え直す。基準も置き直す。GL のスレッドで呼ぶ */
+    fun startOver() { anchor?.detach(); clear() }
+
+    /** AR を閉じる前に呼ぶ（基準は AR と一緒に消える）。描画が止まっている間だけ、画面のスレッドから呼べる */
+    fun clear() { anchor = null; shelf.clear() }
+
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         background = CameraBackground()

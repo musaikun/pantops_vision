@@ -11,7 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.hypot
 
-/** とらえている物の枠と品目名。名前の分からない物は点だけにする。棚を数える画面では、測っている途中の物を輪で、数え終えた場所を小さな点で出す。同じ物が並んでいたら1つに囲んで個数を付ける。枠の位置はこの画面に対する割合 */
+/** とらえている物の枠と品目名。名前の分からない物は点だけにする。棚を数える画面では、測っている途中の物を薄い点で、数え終えた場所を小さな点で出す。同じ物が並んでいたら1つに囲んで個数を付ける。枠の位置はこの画面に対する割合 */
 class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     private var items = listOf<Shown>()
     private var groups = listOf<Group>()
@@ -39,16 +39,16 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
         for (i in items) if (i.name == null || i.state != State.COUNTED) {
             val x = (i.box.left + i.box.right) / 2 * width; val y = (i.box.top + i.box.bottom) / 2 * height
             val r = (if (i.state == State.REMEMBERED) 4 else 6) * dp
-            fill.color = 0x66000000
-            canvas.drawCircle(x, y, r + 3 * dp, fill)
-            if (i.state == State.MEASURING) {
-                line.color = Color.WHITE
-                line.strokeWidth = 2 * dp
-                canvas.drawCircle(x, y, r, line)
-            } else {
-                fill.color = if (i.state == State.IGNORED) Color.GRAY else i.name?.let(::colorOf) ?: Color.WHITE
-                canvas.drawCircle(x, y, r, fill)
+            if (i.state != State.MEASURING) {
+                fill.color = 0x66000000
+                canvas.drawCircle(x, y, r + 3 * dp, fill)
             }
+            fill.color = when (i.state) {
+                State.MEASURING -> 0x80FFFFFF.toInt()
+                State.IGNORED -> Color.GRAY
+                else -> i.name?.let(::colorOf) ?: Color.WHITE
+            }
+            canvas.drawCircle(x, y, r, fill)
         }
         for (g in groups) {
             line.color = colorOf(g.name)
