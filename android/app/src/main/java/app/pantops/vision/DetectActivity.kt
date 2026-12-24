@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.InputFilter
 import android.text.InputType
 import android.provider.Settings
@@ -38,6 +39,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.util.concurrent.Executors
 import kotlin.math.min
 
 /** カメラに写った物の名前と個数を、その場で出す。確定の操作は無い。物に触れると品目名を教えられる */
@@ -46,7 +48,15 @@ class DetectActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var overlay: TrackOverlay
     private lateinit var allow: Button
+    private lateinit var update: Button
+    private lateinit var fetch: Button
     private lateinit var vision: Vision
+    private lateinit var models: Models
+    private lateinit var updater: Updater
+    private val network = Executors.newFixedThreadPool(2)
+    private var progress: String? = null   // 取得の進み具合。あるあいだは下の行に出す
+    private var fetching = false
+    private var checkedMs = 0L
     private var pixels = ByteArray(0)
     private var cameraStarted = false
     private var asking = false
@@ -64,7 +74,12 @@ class DetectActivity : ComponentActivity() {
         overlay = findViewById(R.id.overlay)
         allow = findViewById(R.id.allow)
         fillScreen()
-        vision = Vision(this, ::onItems) { e ->
+        update = findViewById(R.id.update)
+        fetch = findViewById(R.id.fetch)
+        models = Models(this)
+        updater = Updater(this) { message -> updateFailed(message) }
+        updater.start()
+        vision = Vision(this, models, ::onItems) { e ->
             runOnUiThread { status.text = getString(R.string.detect_failed, e.message ?: e.javaClass.simpleName) }
         }
         overlay.onPick = ::askName
@@ -101,7 +116,80 @@ class DetectActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        fetchModels(askFirst = isMetered(this))
+        checkUpdate()
         if (hasCamera()) startCamera()   // 設定の画面で許可して戻ってきたときもここで始まる
+    }
+
+    /** 認識モデルを取る（最初の1回だけ）。モバイル回線のときは、押してもらってから始める */
+    private fun fetchModels(askFirst: Boolean) {
+        if (fetching || (models.canFind && models.canTell)) return
+        if (askFirst) {
+            say(getString(R.string.needs_models))
+            fetch.text = getString(R.string.fetch_models, Models.MEGABYTES)
+            fetch.visibility = View.VISIBLE
+            fetch.setOnClickListener { fetchModels(askFirst = false) }
+            return
+        }
+        fetching = true
+        fetch.visibility = View.GONE
+        say(getString(R.string.fetching, 0))
+        network.execute {
+            val failure = try {
+                models.fetch({ p -> runOnUiThread { say(getString(R.string.fetching, p)) } }, { isDestroyed })
+                null
+            } catch (e: Exception) {
+                Log.w(TAG, "モデルを取れない", e)
+                e
+            }
+            runOnUiThread {
+                fetching = false
+                if (failure == null) say(null)
+                else {
+                    say(getString(R.string.fetch_failed, failure.message ?: failure.javaClass.simpleName))
+                    fetch.setText(R.string.retry)
+                    fetch.visibility = View.VISIBLE
+                    fetch.setOnClickListener { fetchModels(askFirst = false) }
+                }
+            }
+        }
+    }
+
+    private fun say(s: String?) {
+        progress = s
+        if (s != null) status.text = s
+    }
+
+    private fun checkUpdate() {
+        val now = SystemClock.elapsedRealtime()
+        if (checkedMs != 0L && now - checkedMs < 10 * 60_000) return
+        checkedMs = now
+        network.execute {
+            val r = try { updater.newer() } catch (e: Exception) { Log.w(TAG, "新しい版を確かめられない", e); null }
+            if (r != null) runOnUiThread {
+                update.text = getString(R.string.update_to, r.name)
+                update.visibility = View.VISIBLE
+                update.setOnClickListener { installUpdate(r) }
+            }
+        }
+    }
+
+    private fun installUpdate(r: Release) {
+        update.isEnabled = false
+        network.execute {
+            try {
+                updater.install(r) { n -> runOnUiThread { update.text = getString(R.string.updating, n / 1_000_000) } }
+            } catch (e: Exception) {
+                Log.w(TAG, "更新できない", e)
+                runOnUiThread { updateFailed(e.message ?: e.javaClass.simpleName) }
+            }
+        }
+    }
+
+    private fun updateFailed(message: String) {
+        update.isEnabled = true
+        update.setText(R.string.update_again)
+        if (message.isNotEmpty()) Toast.makeText(this, getString(R.string.update_failed, message), Toast.LENGTH_LONG).show()
     }
 
     private fun hasCamera() =
@@ -167,13 +255,17 @@ class DetectActivity : ComponentActivity() {
         overlay.show(items)
         counts.text = if (items.isEmpty()) getString(R.string.point_at)
         else countByName(items).joinToString("\n") { (name, n) -> getString(R.string.count_line, name, n) }
-        status.text = if (speed.detectMs == 0L) getString(R.string.preparing)
+        status.text = progress ?: if (speed.detectMs == 0L) getString(R.string.preparing)
         else getString(R.string.speed, speed.framesPerSecond, if (speed.gpu) "GPU" else "CPU", speed.detectMs, speed.lookMs)
     }
 
     /** 触れた物の品目名を聞く。教えた名前は、似た見た目の物すべてに付く */
     private fun askName(item: Shown) {
         if (asking) return
+        if (!models.canTell) {
+            Toast.makeText(this, R.string.still_fetching, Toast.LENGTH_LONG).show()
+            return
+        }
         asking = true
         val look = PendingLook()
         val input = AutoCompleteTextView(this).apply {
@@ -218,6 +310,8 @@ class DetectActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         vision.close()
+        updater.stop()
+        network.shutdownNow()
     }
 
     private companion object { const val TAG = "DetectActivity" }

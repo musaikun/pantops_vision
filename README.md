@@ -19,8 +19,17 @@
 - 教えていない物は「瓶・ボトル」「カップ」などの大まかな種類で出る。**缶と箱は学習済みの種類に無く、見つからないことがある**
 - 右下の「位置の測定」が段階A（下）
 
-物を見つけるのは [RF-DETR Nano](https://huggingface.co/litert-community/RF-DETR-Nano-LiteRT)、品目を見分けるのは [SigLIP 2 base](https://huggingface.co/litert-community/SigLIP2-base-patch16-224)（どちらも LiteRT 版・Apache 2.0。APK は約256MB）。ビルドのときに取ってきて、中身をハッシュで確かめる。
+物を見つけるのは [RF-DETR Nano](https://huggingface.co/litert-community/RF-DETR-Nano-LiteRT)、品目を見分けるのは [SigLIP 2 base](https://huggingface.co/litert-community/SigLIP2-base-patch16-224)（どちらも LiteRT 版・Apache 2.0）。アプリには入れず、最初に開いたとき1回だけ取ってきて（約242MB）、中身をハッシュで確かめる。
 写真でアプリの計算とモデルをつないで確かめるには `tools/check_model.py`。
+
+### 更新
+
+新しい版があると、画面の下に「0.4.1 に更新」と出る。押すと取ってきて入れる（約18MB。覚えた品目と認識モデルは残る）。
+確認の画面が出るのは最初だけ。Android 12 以降なら2回目からは省かれることがある。
+
+出す側は、`android/app/build.gradle.kts` の `versionCode` と `versionName` を上げて `main` に push するだけ。
+[release.yml](.github/workflows/release.yml) がテストしてから [Releases](https://github.com/musaikun/pantops_vision/releases) に出す。
+署名の鍵は GitHub の secret `SIGNING_KEY_BASE64`（鍵のファイルを base64 にした物）。**鍵が変わると上書きできなくなるので、なくさないこと。**
 
 ## 位置の測定（段階A）
 

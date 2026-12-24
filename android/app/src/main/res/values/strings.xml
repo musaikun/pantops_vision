@@ -27,4 +27,14 @@
     <string name="forget">この品目を忘れる</string>
     <string name="cancel">やめる</string>
     <string name="cannot_learn">この端末では品目を覚えられません</string>
+    <string name="needs_models">認識モデルがまだありません</string>
+    <string name="fetch_models">認識モデルを取得（%1$dMB・最初の1回だけ）</string>
+    <string name="fetching">認識モデルを取得中 %1$d%%（最初の1回だけ）</string>
+    <string name="fetch_failed">取得できません: %1$s</string>
+    <string name="retry">もう一度</string>
+    <string name="still_fetching">品目を見分けるモデルを取得中です</string>
+    <string name="update_to">%1$s に更新</string>
+    <string name="updating">取得中 %1$dMB</string>
+    <string name="update_again">もう一度更新</string>
+    <string name="update_failed">更新できません: %1$s</string>
 </resources>

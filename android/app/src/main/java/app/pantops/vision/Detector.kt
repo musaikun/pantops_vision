@@ -1,13 +1,13 @@
 package app.pantops.vision
 
-import android.content.res.AssetManager
 import android.util.Log
 import com.google.ai.edge.litert.Accelerator
 import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.TensorBuffer
+import java.io.File
 
 /** モデル1つと、その入れ物 */
-private class Model(assets: AssetManager, file: String, accelerator: Accelerator) : AutoCloseable {
+private class Model(file: File, accelerator: Accelerator) : AutoCloseable {
     private val open = ArrayList<AutoCloseable>()
     private val model: CompiledModel
     private val inputs: List<TensorBuffer>
@@ -15,7 +15,7 @@ private class Model(assets: AssetManager, file: String, accelerator: Accelerator
 
     init {
         try {
-            model = CompiledModel.create(assets, file, CompiledModel.Options(accelerator)).also { open += it }
+            model = CompiledModel.create(file.path, CompiledModel.Options(accelerator)).also { open += it }
             inputs = model.createInputBuffers().also { open += it }
             outputs = model.createOutputBuffers().also { open += it }
         } catch (e: Exception) {
@@ -67,7 +67,7 @@ abstract class OnDevice<T : AutoCloseable> : AutoCloseable {
 }
 
 /** 物の場所と大まかな種類を見つける */
-class Detector(private val assets: AssetManager) : OnDevice<Detector.Engine>() {
+class Detector(private val models: Models) : OnDevice<Detector.Engine>() {
     private val input = FloatArray(3 * RfDetr.SIZE * RfDetr.SIZE)
 
     fun detect(frame: Frame): List<Detection> {
@@ -77,12 +77,12 @@ class Detector(private val assets: AssetManager) : OnDevice<Detector.Engine>() {
         return RfDetr.decode(out.copyOfRange(0, n), out.copyOfRange(n, out.size))
     }
 
-    override fun load(accelerator: Accelerator) = Engine(assets, accelerator)
+    override fun load(accelerator: Accelerator) = Engine(models, accelerator)
 
-    class Engine(assets: AssetManager, accelerator: Accelerator) : AutoCloseable {
-        private val first = Model(assets, "rfdetr_graphA_fp16.tflite", accelerator)
+    class Engine(models: Models, accelerator: Accelerator) : AutoCloseable {
+        private val first = Model(models.file(Models.FIND_1), accelerator)
         private val second = try {
-            Model(assets, "rfdetr_graphB_fp16.tflite", accelerator)
+            Model(models.file(Models.FIND_2), accelerator)
         } catch (e: Exception) {
             first.close()
             throw e
@@ -110,7 +110,7 @@ class Detector(private val assets: AssetManager) : OnDevice<Detector.Engine>() {
 }
 
 /** 物の見た目を数字の並びにする。同じ品目どうしは近い並びになる */
-class Embedder(private val assets: AssetManager) : OnDevice<AutoCloseable>() {
+class Embedder(private val models: Models) : OnDevice<AutoCloseable>() {
     private val input = FloatArray(3 * SIZE * SIZE)
 
     fun look(frame: Frame): FloatArray {
@@ -118,7 +118,7 @@ class Embedder(private val assets: AssetManager) : OnDevice<AutoCloseable>() {
         return unit(compute { (it as Model).run(input)[0] })
     }
 
-    override fun load(accelerator: Accelerator): AutoCloseable = Model(assets, "siglip2_base_224_fp16.tflite", accelerator)
+    override fun load(accelerator: Accelerator): AutoCloseable = Model(models.file(Models.TELL), accelerator)
 
     companion object {
         const val SIZE = 224

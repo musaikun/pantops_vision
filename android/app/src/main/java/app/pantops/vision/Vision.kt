@@ -11,7 +11,10 @@ import java.util.concurrent.Executors
  * 映像から「何がどこにいくつあるか」を作る。
  * [camera] は毎コマ枠を動かす速い仕事、[worker] はモデルを動かす遅い仕事。状態は [camera] だけが触る
  */
-class Vision(context: Context, private val onItems: (List<Shown>, Speed) -> Unit, private val onError: (Exception) -> Unit) {
+class Vision(
+    context: Context, private val models: Models,
+    private val onItems: (List<Shown>, Speed) -> Unit, private val onError: (Exception) -> Unit,
+) {
     data class Speed(val framesPerSecond: Int, val detectMs: Long, val lookMs: Long, val gpu: Boolean)
 
     private val cameraThread = Executors.newSingleThreadExecutor()
@@ -19,8 +22,8 @@ class Vision(context: Context, private val onItems: (List<Shown>, Speed) -> Unit
     val camera: Executor get() = cameraThread
 
     @Volatile private var closed = false
-    private val detector = Detector(context.assets)
-    private val embedder = Embedder(context.assets)
+    private val detector = Detector(models)
+    private val embedder = Embedder(models)
     private val library = ItemLibrary(File(context.filesDir, "items.bin"))
     private val identities = Identities(library)
     private val tracker = Tracker()
@@ -46,7 +49,7 @@ class Vision(context: Context, private val onItems: (List<Shown>, Speed) -> Unit
         lastGray = gray
         last = f
         publish()
-        if (!busy) send(f, now)
+        if (!busy && models.canFind) send(f, now)
     }
 
     private fun send(f: Frame, now: Long) {
@@ -54,7 +57,7 @@ class Vision(context: Context, private val onItems: (List<Shown>, Speed) -> Unit
         sinceSent = ArrayList()
         if (workBuffer.size != f.px.size) workBuffer = ByteArray(f.px.size)
         val copy = f.copyInto(workBuffer)
-        val target = identities.next(tracker.shown, now)
+        val target = if (models.canTell) identities.next(tracker.shown, now) else null
         onWorker {
             val t0 = SystemClock.elapsedRealtime()
             val found = detector.detect(copy)
