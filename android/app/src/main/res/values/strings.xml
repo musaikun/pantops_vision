@@ -15,7 +15,7 @@
     <string name="point_at">棚の物にカメラを向けてください</string>
     <string name="count_line">%1$s　%2$d</string>
     <string name="preparing">認識の準備中…</string>
-    <string name="speed">枠 %1$dコマ/秒　認識 %2$s・%3$dミリ秒　見分け %4$dミリ秒</string>
+    <string name="speed">v%5$s　枠 %1$dコマ/秒　認識 %2$s・%3$dミリ秒　見分け %4$dミリ秒</string>
     <string name="needs_camera">カメラの許可が要ります</string>
     <string name="open_settings">設定を開く</string>
     <string name="camera_failed">カメラを開けません: %1$s</string>

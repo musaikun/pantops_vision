@@ -256,7 +256,7 @@ class DetectActivity : ComponentActivity() {
         counts.text = if (items.isEmpty()) getString(R.string.point_at)
         else countByName(items).joinToString("\n") { (name, n) -> getString(R.string.count_line, name, n) }
         status.text = progress ?: if (speed.detectMs == 0L) getString(R.string.preparing)
-        else getString(R.string.speed, speed.framesPerSecond, if (speed.gpu) "GPU" else "CPU", speed.detectMs, speed.lookMs)
+        else getString(R.string.speed, speed.framesPerSecond, if (speed.gpu) "GPU" else "CPU", speed.detectMs, speed.lookMs, BuildConfig.VERSION_NAME)
     }
 
     /** 触れた物の品目名を聞く。教えた名前は、似た見た目の物すべてに付く */
