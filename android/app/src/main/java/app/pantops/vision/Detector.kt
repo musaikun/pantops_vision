@@ -41,7 +41,7 @@ enum class How(val label: String) {
     GPU("GPU"), GPU_FP32("GPU(FP32)"), GPU_GL("GPU(GL)"), CPU("CPU");
 
     fun options(): CompiledModel.Options = when (this) {
-        CPU -> CompiledModel.Options(Accelerator.CPU)
+        CPU -> CompiledModel.Options(Accelerator.CPU).apply { cpuOptions = CompiledModel.CpuOptions(numThreads = 4) }
         GPU -> CompiledModel.Options(Accelerator.GPU)
         // 半分の精度だと桁があふれて計算が壊れる機種がある
         GPU_FP32 -> gpu(CompiledModel.GpuOptions(precision = CompiledModel.GpuOptions.Precision.FP32))
@@ -55,6 +55,8 @@ enum class How(val label: String) {
 /** 動く方法が見つかるまで順に試す。作るのも使うのも同じスレッドで行う */
 abstract class OnDevice<T : AutoCloseable>(private val name: String, memo: Memo) : AutoCloseable {
     protected abstract fun load(how: How): T
+    /** 初めて動いた方法の答えが正しいかを確かめる。違えば例外を投げる */
+    protected open fun check(engine: T) {}
     private val ladder = Ladder(name, How.entries.size, memo)
     private var engine: T? = null
     val how get() = How.entries[ladder.step]
@@ -67,6 +69,7 @@ abstract class OnDevice<T : AutoCloseable>(private val name: String, memo: Memo)
                 val out = body(engine ?: load(how).also { engine = it })
                 check(out.all { it.isFinite() }) { "計算が壊れた（NaN）" }
                 if (first) {
+                    if (how != How.CPU && !ladder.proven) check(engine!!)
                     ladder.worked()
                     Report.add("$name: ${how.label} で動いた")
                 }
@@ -87,41 +90,45 @@ abstract class OnDevice<T : AutoCloseable>(private val name: String, memo: Memo)
     }
 }
 
-/** 物の場所と大まかな種類を見つける */
+/** 物の場所と大まかな種類を見つける。前半は GPU、後半は細かく場所を拾う計算なので CPU で動かす */
 class Detector(private val models: Models, memo: Memo) : OnDevice<Detector.Engine>("認識", memo) {
-    private val input = FloatArray(3 * RfDetr.SIZE * RfDetr.SIZE)
+    private val input = FloatArray(3 * DFine.SIZE * DFine.SIZE)
 
     fun detect(frame: Frame): List<Detection> {
-        RfDetr.toInput(frame, input)
+        DFine.toInput(frame, input)
         val out = compute { it.run(input) }
-        val n = RfDetr.QUERIES * 4
-        return RfDetr.decode(out.copyOfRange(0, n), out.copyOfRange(n, out.size))
+        val n = DFine.QUERIES * 4
+        return DFine.decode(out.copyOfRange(0, n), out.copyOfRange(n, out.size))
     }
 
     override fun load(how: How) = Engine(models, how)
 
+    /** GPU で動いても、答えだけが違う機種がある。初めての方法は、同じ映像を CPU でも計算して見比べる */
+    override fun check(engine: Engine) {
+        val right = Model(models.file(Models.FIND_1), How.CPU).use { it.run(input) }
+        val alike = DFine.MAPS.minOf { DFine.alike(engine.maps.sized(it), right.sized(it)) }
+        Report.add("認識: CPU の答えとの一致 %.4f".format(alike))
+        check(alike > 0.98f) { "計算の答えが違う" }
+    }
+
     class Engine(models: Models, how: How) : AutoCloseable {
         private val first = Model(models.file(Models.FIND_1), how)
         private val second = try {
-            Model(models.file(Models.FIND_2), how)
+            Model(models.file(Models.FIND_2), How.CPU)
         } catch (e: Exception) {
             first.close()
             throw e
         }
+        var maps = emptyList<FloatArray>()
+            private set
 
         /** 枠の後ろに、種類ごとの点数をつなげて返す */
         fun run(input: FloatArray): FloatArray {
-            val a = first.run(input)
-            val b = second.run(
-                a.sized(RfDetr.PROPOSALS * RfDetr.MEMORY),
-                RfDetr.topBoxes(a.sized(RfDetr.PROPOSALS * RfDetr.CLASSES), a.sized(RfDetr.PROPOSALS * 4)),
-            )
-            return b.sized(RfDetr.QUERIES * 4) + b.sized(RfDetr.QUERIES * RfDetr.CLASSES)
+            maps = first.run(input)
+            // 大きさで、どの入力に入れるかを決める
+            val b = second.run(*DFine.MAPS.map { maps.sized(it) }.toTypedArray())
+            return b.sized(DFine.QUERIES * 4) + b.sized(DFine.QUERIES * DFine.CLASSES)
         }
-
-        /** 出力の順番は変換で変わりうるので、大きさで見分ける */
-        private fun List<FloatArray>.sized(n: Int) =
-            firstOrNull { it.size == n } ?: error("大きさ $n の出力が無い: ${map { it.size }}")
 
         override fun close() {
             second.close()
@@ -129,6 +136,10 @@ class Detector(private val models: Models, memo: Memo) : OnDevice<Detector.Engin
         }
     }
 }
+
+/** 出力の順番は変換で変わりうるので、大きさで見分ける */
+private fun List<FloatArray>.sized(n: Int) =
+    firstOrNull { it.size == n } ?: error("大きさ $n の出力が無い: ${map { it.size }}")
 
 /** 物の見た目を数字の並びにする。同じ品目どうしは近い並びになる */
 class Embedder(private val models: Models, memo: Memo) : OnDevice<AutoCloseable>("見分け", memo) {

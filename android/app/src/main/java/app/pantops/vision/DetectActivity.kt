@@ -129,7 +129,7 @@ class DetectActivity : ComponentActivity() {
         if (fetching || (models.canFind && models.canTell)) return
         if (askFirst) {
             say(getString(R.string.needs_models))
-            fetch.text = getString(R.string.fetch_models, Models.MEGABYTES)
+            fetch.text = getString(R.string.fetch_models, models.megabytesLeft)
             fetch.visibility = View.VISIBLE
             fetch.setOnClickListener { fetchModels(askFirst = false) }
             return

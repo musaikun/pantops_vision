@@ -81,7 +81,7 @@ class Tracker {
         /** これ以上なら、見えた瞬間に出す */
         const val SURE = 0.5f
         /** これ以上なら、2コマ続けて見えたら出す */
-        const val LIKELY = 0.35f
+        const val LIKELY = 0.3f
         /** 見失ってから消すまで */
         const val KEEP_MS = 500L
     }

@@ -2,7 +2,7 @@
 
 使い方: python3 tools/check_model.py <モデルのフォルダ> <写真のフォルダ>
 要る物: pip install ai-edge-litert pillow numpy、Android SDK（ANDROID_HOME）
-Kotlin の前処理 → モデル1段目 → Kotlin の候補選び → モデル2段目 → Kotlin の後処理 の順に往復する。
+Kotlin の前処理 → モデル前半 → モデル後半 → Kotlin の後処理 の順に往復する。モデルは models/。
 """
 import os, pathlib, subprocess, sys, tempfile
 import numpy as np
@@ -12,7 +12,7 @@ from PIL import Image
 models, photos = map(pathlib.Path, sys.argv[1:3])
 android = pathlib.Path(__file__).resolve().parent.parent / "android"
 work = pathlib.Path(tempfile.mkdtemp())
-first, second = (Interpreter(str(models / f"rfdetr_graph{x}_fp16.tflite"), num_threads=4) for x in "AB")
+first, second = (Interpreter(str(models / f"dfine_s_obj365_480_{x}.tflite"), num_threads=4) for x in "ab")
 for m in (first, second):
     m.allocate_tensors()
 
@@ -20,7 +20,7 @@ for m in (first, second):
 def kotlin():
     extra = os.environ.get("GRADLE_ARGS", "").split()
     subprocess.run(
-        ["./gradlew", "-q", *extra, "testDebugUnitTest", "--rerun", "--tests", "*RfDetrTest.realModel"],
+        ["./gradlew", "-q", *extra, "testDebugUnitTest", "--rerun", "--tests", "*DFineTest.realModel"],
         cwd=android, env={**os.environ, "VISION_FIXTURE": str(work)}, check=True,
     )
 
@@ -42,14 +42,9 @@ for p in sorted(photos.glob("*.jpg")):
     names.append(p.stem)
 load = lambda n: np.fromfile(work / n, "<f4")
 kotlin()
-memory = {}
 for n in names:
-    out = run(first, [load(f"{n}.input")])
-    out[576 * 91].tofile(work / f"{n}.cls"); out[576 * 4].tofile(work / f"{n}.coord"); memory[n] = out[576 * 256]
-kotlin()
-for n in names:
-    out = run(second, [memory[n], load(f"{n}.top")])
-    out[300 * 4].tofile(work / f"{n}.boxes"); out[300 * 91].tofile(work / f"{n}.logits")
+    out = run(second, list(run(first, [load(f"{n}.input")]).values()))
+    out[300 * 4].tofile(work / f"{n}.boxes"); out[300 * 366].tofile(work / f"{n}.logits")
 kotlin()
 for n in names:
     print(n, (work / f"{n}.txt").read_text())

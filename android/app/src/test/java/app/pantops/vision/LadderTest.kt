@@ -14,6 +14,7 @@ class LadderTest {
     @Test fun うまくいった段から次も始める() {
         ladder().apply { trying(); failed(); trying(); worked() }
         assertEquals(1, ladder().step)
+        assertEquals(true, ladder().proven)
     }
 
     @Test fun 同じ段で2回続けて落ちたら飛ばす() {

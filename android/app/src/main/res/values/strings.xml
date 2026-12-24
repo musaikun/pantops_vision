@@ -28,7 +28,7 @@
     <string name="cancel">やめる</string>
     <string name="cannot_learn">この端末では品目を覚えられません</string>
     <string name="needs_models">認識モデルがまだありません</string>
-    <string name="fetch_models">認識モデルを取得（%1$dMB・最初の1回だけ）</string>
+    <string name="fetch_models">認識モデルを取得（%1$dMB・1回だけ）</string>
     <string name="fetching">認識モデルを取得中 %1$d%%（最初の1回だけ）</string>
     <string name="fetch_failed">取得できません: %1$s</string>
     <string name="retry">もう一度</string>

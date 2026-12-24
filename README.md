@@ -16,16 +16,16 @@
 - 同じ物が並んでいたら1つに囲み、「醤油　5」のように出す
 - 画面の左上に、**今写っている物**の名前と個数を出す。写っていない分と奥に隠れた分は足さない
 - 認識は端末の中だけで行う。映像は保存も送信もしない。覚えた品目は、名前と見た目を表す数字だけを端末に置く
-- 教えていない物は「瓶・ボトル」「カップ」などの大まかな種類で出る。**缶と箱は学習済みの種類に無く、見つからないことがある**
+- 教えていない物は「缶」「箱」「瓶・ボトル」などの大まかな種類で出る（約90種類）。人や家具は出さない
 - 右下の「位置の測定」が段階A（下）
 
-物を見つけるのは [RF-DETR Nano](https://huggingface.co/litert-community/RF-DETR-Nano-LiteRT)、品目を見分けるのは [SigLIP 2 base](https://huggingface.co/litert-community/SigLIP2-base-patch16-224)（どちらも LiteRT 版・Apache 2.0）。アプリには入れず、最初に開いたとき1回だけ取ってきて（約242MB）、中身をハッシュで確かめる。
+物を見つけるのは [D-FINE-S](https://huggingface.co/ustc-community/dfine-small-obj365)（Objects365 で学習。`tools/export_dfine.py` で変換し、`models/` に置いた）、品目を見分けるのは [SigLIP 2 base](https://huggingface.co/litert-community/SigLIP2-base-patch16-224)（どちらも Apache 2.0）。アプリには入れず、最初に開いたとき1回だけ取ってきて（約228MB）、中身をハッシュで確かめる。
 写真でアプリの計算とモデルをつないで確かめるには `tools/check_model.py`。
 
 ### 遅いとき
 
 画面の下の「認識 GPU・45ミリ秒」に触れると診断が出る。機種と、GPU を使えない理由が分かる。コピーできる（自動では送らない）。
-GPU は設定を変えて3通り試し、だめなら CPU で動く。
+GPU は設定を変えて3通り試し、だめなら CPU で動く。GPU の答えが CPU と違うときも、次の方法に替える。
 
 ### 更新
 

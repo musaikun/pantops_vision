@@ -23,6 +23,9 @@ class Ladder(private val name: String, private val steps: Int, private val memo:
         }
     }
 
+    /** この段は前にうまくいったことがある */
+    val proven get() = memo.get("$name.proven") == step
+
     val isLast get() = step == steps - 1
 
     fun trying() = memo.set("$name.trying", (memo.get("$name.trying") ?: 0) + 1)
@@ -30,6 +33,7 @@ class Ladder(private val name: String, private val steps: Int, private val memo:
     fun worked() {
         memo.set("$name.trying", null)
         memo.set("$name.step", step)
+        memo.set("$name.proven", step)
     }
 
     fun failed() {
