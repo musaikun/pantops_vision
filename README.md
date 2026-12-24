@@ -1,12 +1,25 @@
 # pantops_vision
 
 スマホのカメラで棚卸を進める、pantops の拡張機能（Pantops Vision）の設計と検証。
-今は **検証の段階**。製品のコードはまだ無い。
+今は **検証の段階**。カメラに写った物の名前と個数をその場で出すところまで動く。
 
 - [調査・設計・技術選定](docs/design.md)
 - [検証計画](docs/verification-plan.md)
 
-## 段階A のアプリ
+## アプリ（Android）
+
+開くとすぐカメラが動く。確定の操作は無い。
+
+- 見つけた物を枠で囲み、とらえている間だけ枠の上に名前を出す
+- 画面の上に、**今写っている物**の名前と個数を出す。写っていない分は足さない
+- 認識は端末の中だけで行う。映像は保存も送信もしない
+- 名前は「瓶・ボトル」「カップ」などの大まかな種類。**店の品目名はまだ出ない。缶と箱は学習済みの種類に無い**
+- 右下の「位置の測定」が段階A（下）
+
+認識モデルは [RF-DETR Nano の LiteRT 版](https://huggingface.co/litert-community/RF-DETR-Nano-LiteRT)（Apache 2.0）。ビルドのときに取ってきて、中身をハッシュで確かめる。
+写真でアプリの計算とモデルをつないで確かめるには `tools/check_model.py`。
+
+## 位置の測定（段階A）
 
 隣り合う缶を、空間の位置だけで区別できるかを測る。画像認識はまだ無い。
 
@@ -20,7 +33,7 @@
 
 ### 要るもの
 
-ARCore 対応の Android。[対応一覧](https://developers.google.com/ar/devices)で Supports Depth API の付いた機種がよい。
+Android 7.0 以上（64ビット）。位置の測定だけは ARCore 対応の機種が要る。[対応一覧](https://developers.google.com/ar/devices)で Supports Depth API の付いた機種がよい。
 
 ### ビルド
 

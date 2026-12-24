@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000" android:orientation="vertical">
+    <TextView android:id="@+id/counts" android:layout_width="match_parent" android:layout_height="104dp" android:gravity="center_vertical" android:paddingHorizontal="16dp" android:paddingVertical="8dp" android:text="@string/point_at" android:textColor="#FFFFFF" android:textSize="24sp" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="12sp" android:autoSizeMaxTextSize="28sp" />
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <androidx.camera.view.PreviewView android:id="@+id/preview" android:layout_width="match_parent" android:layout_height="match_parent" app:scaleType="fitCenter" />
+        <app.pantops.vision.TrackOverlay android:id="@+id/overlay" android:layout_width="match_parent" android:layout_height="match_parent" />
+        <Button android:id="@+id/allow" android:layout_width="wrap_content" android:layout_height="56dp" android:layout_gravity="center" android:text="@string/open_settings" android:visibility="gone" />
+    </FrameLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="16dp">
+        <TextView android:id="@+id/status" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textColor="#B0B0B0" android:textSize="12sp" />
+        <Button android:id="@+id/measure" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="48dp" android:text="@string/open_measure" android:textSize="12sp" />
+    </LinearLayout>
+</LinearLayout>
