@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent">
+    <android.opengl.GLSurfaceView android:id="@+id/gl" android:layout_width="match_parent" android:layout_height="match_parent" />
+    <app.pantops.vision.OverlayView android:id="@+id/overlay" android:layout_width="match_parent" android:layout_height="match_parent" />
+    <LinearLayout android:id="@+id/top" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="top" android:background="#99000000" android:orientation="vertical">
+        <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="12dp" android:textColor="#FFFFFF" android:textSize="18sp" />
+        <TextView android:id="@+id/live" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingBottom="12dp" android:textColor="#FFE082" android:textSize="15sp" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/bottom" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom" android:background="#99000000" android:orientation="vertical">
+        <CheckBox android:id="@+id/marks" android:layout_width="wrap_content" android:layout_height="48dp" android:layout_marginStart="12dp" android:text="@string/show_marks" android:textColor="#FFFFFF" />
+        <Button android:id="@+id/record" android:layout_width="match_parent" android:layout_height="72dp" android:layout_marginStart="12dp" android:layout_marginEnd="12dp" android:text="@string/record" android:textSize="22sp" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginStart="12dp" android:layout_marginEnd="12dp" android:layout_marginBottom="8dp" android:baselineAligned="false" android:orientation="horizontal">
+            <Button android:id="@+id/undo" style="?android:attr/buttonBarButtonStyle" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:text="@string/undo" android:textColor="#FFFFFF" />
+            <Button android:id="@+id/skip" style="?android:attr/buttonBarButtonStyle" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:text="@string/skip" android:textColor="#FFFFFF" />
+            <Button android:id="@+id/next" style="?android:attr/buttonBarButtonStyle" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:text="@string/next_round" android:textColor="#FFFFFF" />
+            <Button android:id="@+id/result" style="?android:attr/buttonBarButtonStyle" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:text="@string/result" android:textColor="#FFFFFF" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

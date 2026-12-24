@@ -1,0 +1,11 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+# 署名の鍵・現場で録った映像・測定結果は入れない（公開リポジトリ）
+*.jks
+*.keystore
+*.mp4
+/results/
