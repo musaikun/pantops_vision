@@ -65,4 +65,8 @@
     <string name="clear">消して進む</string>
     <string name="camera_busy">カメラが使えません。ほかのアプリを閉じてください</string>
     <string name="no_ar">AR を使えないので、今写っている物だけを数えます</string>
+    <string name="show_map">裏側の地図を表示</string>
+    <string name="hide_map">裏側の地図を隠す</string>
+    <string name="map_front">正面・幅%1$.1fm</string>
+    <string name="map_top">上から・幅%1$.1fm</string>
 </resources>

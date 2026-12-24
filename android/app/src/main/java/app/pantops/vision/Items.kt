@@ -110,8 +110,11 @@ fun unit(v: FloatArray): FloatArray {
 /** 画面に出す1つの物。name は品目名。まだ分からなければ null */
 data class Shown(val id: Int, val name: String?, val box: Box, val state: State = State.COUNTED)
 
-/** 数えた／位置を測っている途中／数えたが今は枠が無い／数えない */
-enum class State { COUNTED, MEASURING, REMEMBERED, IGNORED }
+/** 数えた／位置を測っている途中／数えたが、今は認識が途切れている／数えない */
+enum class State { COUNTED, MEASURING, REMEMBERED, IGNORED;
+
+    val counted get() = this == COUNTED || this == REMEMBERED
+}
 
 data class Group(val name: String, val members: List<Box>) {
     val box = Box(members.minOf { it.left }, members.minOf { it.top }, members.maxOf { it.right }, members.maxOf { it.bottom })
@@ -119,7 +122,7 @@ data class Group(val name: String, val members: List<Box>) {
 
 /** 同じ名前で隣り合う物を、1つのまとまりにする。名前の分からない物は入れない */
 fun groupNeighbours(items: List<Shown>): List<Group> {
-    val left = items.filter { it.name != null && it.state == State.COUNTED }.toMutableList()
+    val left = items.filter { it.name != null && it.state.counted }.toMutableList()
     val out = ArrayList<Group>()
     while (left.isNotEmpty()) {
         val group = arrayListOf(left.removeAt(0))

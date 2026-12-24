@@ -5,6 +5,7 @@ import android.content.Intent
 import android.opengl.GLSurfaceView
 import android.os.Bundle
 import android.util.Log
+import android.view.View
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import com.google.ar.core.Session
@@ -15,6 +16,7 @@ import com.google.ar.core.exceptions.UnavailableException
 class CountActivity : VisionActivity() {
     private lateinit var gl: GLSurfaceView
     private lateinit var renderer: CountRenderer
+    private lateinit var map: MapPanel
     private var session: Session? = null
     private var running = false
     private var installAsked = false
@@ -39,6 +41,7 @@ class CountActivity : VisionActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        map = findViewById(R.id.map)
         counts.setOnClickListener { showTotal() }
         // 戻る操作で画面を捨てると、数えた物が消える。後ろへ回すだけにする
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -105,7 +108,9 @@ class CountActivity : VisionActivity() {
 
     private fun show(s: CountState) {
         last = s
+        overlay.specks = s.map?.specks ?: FloatArray(0)
         overlay.show(s.items)
+        s.map?.let(map::show)
         val lines = lines(s)
         counts.text = if (lines.isEmpty()) getString(R.string.point_at) else lines.joinToString("\n")
         if (s.lost && !lost) Toast.makeText(this, R.string.place_lost, Toast.LENGTH_LONG).show()
@@ -123,8 +128,14 @@ class CountActivity : VisionActivity() {
         if (s.unknown > 0) listOf(getString(R.string.unknown, s.unknown)) else emptyList()
 
     override fun menu() = listOf<Pair<Int, () -> Unit>>(
-        R.string.total to ::showTotal, R.string.start_over to ::askStartOver, R.string.open_measure to ::openMeasure,
+        R.string.total to ::showTotal, R.string.start_over to ::askStartOver,
+        (if (renderer.withMap) R.string.hide_map else R.string.show_map) to ::toggleMap, R.string.open_measure to ::openMeasure,
     )
+
+    private fun toggleMap() {
+        renderer.withMap = !renderer.withMap
+        map.visibility = if (renderer.withMap) View.VISIBLE else View.GONE
+    }
 
     override fun speedText() = speed?.let {
         "枠 ${it.framesPerSecond}コマ/秒、認識 ${it.how}・${it.detectMs}ミリ秒、見分け ${it.lookMs}ミリ秒、数えた物 ${last?.let { s -> s.totals.sumOf { t -> t.second } + s.unknown } ?: 0}"
@@ -168,7 +179,12 @@ class CountActivity : VisionActivity() {
         val spot = item.takeIf { it.state != State.MEASURING }
         picker.show(
             onPick = { name ->
-                gl.queueEvent { spot?.let(renderer::spotFor)?.let { renderer.shelf.choose(it, name) } }
+                gl.queueEvent {
+                    val chosen = spot?.let(renderer::spotFor)
+                    if (chosen != null) renderer.shelf.choose(chosen, name)
+                    // 認識が途切れている物は、数えたときの見た目で覚える
+                    if (item.id < 0) chosen?.look?.let { v -> vision.teach(item.id, name, v) { match -> renderer.shelf.rematch(match) } }
+                }
                 if (item.id > 0) look.whenReady { v -> vision.teach(item.id, name, v) { match -> renderer.shelf.rematch(match) } }
             },
             onForget = { name -> vision.forget(name); gl.queueEvent { renderer.shelf.forget(name) } },
@@ -178,7 +194,7 @@ class CountActivity : VisionActivity() {
             onLoad = ::askCatalog, onClosed = { asking = false },
         )
         vision.pick(item, names = { taught -> runOnUiThread { picker.addTaught(taught) } }) { v, similar ->
-            // 枠の無い物は、今そこに写っている物と限らないので、見た目は覚えない
+            // 認識が途切れている物は、今そこに写っている物と限らないので、今の見た目は使わない
             if (item.id > 0) runOnUiThread { if (v != null) { look.set(v); picker.setSimilar(similar) } }
         }
     }

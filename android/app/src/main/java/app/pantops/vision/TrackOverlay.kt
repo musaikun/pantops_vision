@@ -11,10 +11,12 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.hypot
 
-/** とらえている物の枠と品目名。名前の分からない物は点だけにする。棚を数える画面では、測っている途中の物を薄い点で、数え終えた場所を小さな点で出す。同じ物が並んでいたら1つに囲んで個数を付ける。枠の位置はこの画面に対する割合 */
+/** とらえている物の枠と品目名。名前の分からない物は点だけにする。棚を数える画面では、位置を測っている途中の物を薄い点で出し、数えた物は認識が途切れても枠を残す。同じ物が並んでいたら1つに囲んで個数を付ける。枠の位置はこの画面に対する割合 */
 class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     private var items = listOf<Shown>()
     private var groups = listOf<Group>()
+    /** 空間の地図の点（x, y の順。画面に対する割合）。地図を出しているときだけ入る */
+    var specks = FloatArray(0)
     var onPick: (Shown) -> Unit = {}
     /** 上の一覧に名前が隠れない高さ */
     var labelTop = 0f
@@ -36,9 +38,18 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
     }
 
     override fun onDraw(canvas: Canvas) {
-        for (i in items) if (i.name == null || i.state != State.COUNTED) {
+        fill.color = 0xB3FFFF00.toInt()
+        for (k in 0 until specks.size / 2) canvas.drawCircle(specks[2 * k] * width, specks[2 * k + 1] * height, 2 * dp, fill)
+        for (i in items) if (i.name == null || !i.state.counted) {
             val x = (i.box.left + i.box.right) / 2 * width; val y = (i.box.top + i.box.bottom) / 2 * height
-            val r = (if (i.state == State.REMEMBERED) 4 else 6) * dp
+            val r = 6 * dp
+            // 数えた物の枠の中に出る途中の点は、同じ物を測り直しているだけなので見せない
+            if (i.state == State.MEASURING && items.any { it.state.counted && x / width in it.box.left..it.box.right && y / height in it.box.top..it.box.bottom }) continue
+            if (i.state.counted) {
+                line.color = Color.WHITE
+                line.strokeWidth = 1.5f * dp
+                canvas.drawRoundRect(place(i.box, 0f), 6 * dp, 6 * dp, line)
+            }
             if (i.state != State.MEASURING) {
                 fill.color = 0x66000000
                 canvas.drawCircle(x, y, r + 3 * dp, fill)
@@ -91,9 +102,9 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
         return true
     }
 
-    private fun colorOf(name: String) = COLORS[Math.floorMod(name.hashCode(), COLORS.size)]
+    companion object {
+        fun colorOf(name: String) = COLORS[Math.floorMod(name.hashCode(), COLORS.size)]
 
-    private companion object {
-        val COLORS = intArrayOf(0xFF4DD0E1.toInt(), 0xFFFFD54F.toInt(), 0xFFAED581.toInt(), 0xFFFF8A65.toInt(), 0xFFCE93D8.toInt(), 0xFF90CAF9.toInt())
+        private val COLORS = intArrayOf(0xFF4DD0E1.toInt(), 0xFFFFD54F.toInt(), 0xFFAED581.toInt(), 0xFFFF8A65.toInt(), 0xFFCE93D8.toInt(), 0xFF90CAF9.toInt())
     }
 }

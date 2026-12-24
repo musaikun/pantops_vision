@@ -24,12 +24,13 @@ import com.google.ar.core.exceptions.SessionPausedException
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 
 /** 1コマの様子。[lost] は、位置の基準を失って続けられないとき */
 data class CountState(
     val items: List<Shown>, val totals: List<Pair<String, Int>>, val unknown: Int,
-    val tracking: Boolean, val reason: TrackingFailureReason, val lost: Boolean,
+    val tracking: Boolean, val reason: TrackingFailureReason, val lost: Boolean, val map: MapState?,
 )
 
 /**
@@ -42,6 +43,9 @@ class CountRenderer(
 ) : GLSurfaceView.Renderer {
     @Volatile var session: Session? = null
     val shelf = Shelf()
+    /** 裏側の地図も渡すか */
+    @Volatile var withMap = false
+    private val space = SpaceMap()
 
     private var background: CameraBackground? = null
     private var width = 1
@@ -65,7 +69,7 @@ class CountRenderer(
     fun startOver() { anchor?.detach(); clear() }
 
     /** AR を閉じる前に呼ぶ（基準は AR と一緒に消える）。描画が止まっている間だけ、画面のスレッドから呼べる */
-    fun clear() { anchor = null; shelf.clear() }
+    fun clear() { anchor = null; shelf.clear(); space.clear() }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -139,7 +143,7 @@ class CountRenderer(
         val a = anchor
         val placed = if (tracking && a?.trackingState == TrackingState.TRACKING) remembered(camera, a, now) else emptyList()
         onState(CountState(now.map(::label) + placed, shelf.totals(), shelf.unknown, tracking,
-            camera.trackingFailureReason, a?.trackingState == TrackingState.STOPPED))
+            camera.trackingFailureReason, a?.trackingState == TrackingState.STOPPED, if (withMap && tracking) map(frame, camera, a) else null))
     }
 
     private fun label(i: Shown): Shown {
@@ -159,20 +163,21 @@ class CountRenderer(
         if (depth !in 0.1f..MAX_DISTANCE) return
         val proj = FloatArray(16)
         camera.getProjectionMatrix(proj, 0, 0.05f, 20f)
-        val size = min(2 * (b.right - b.left) * depth / abs(proj[0]), 2 * (b.bottom - b.top) * depth / abs(proj[5]))
+        val w = 2 * (b.right - b.left) * depth / abs(proj[0]); val h = 2 * (b.bottom - b.top) * depth / abs(proj[5])
+        val size = min(w, h)
         if (size !in 0.015f..1f) return
         val eye = camera.pose.translation
         val d = hit.distance
         val ray = FloatArray(3) { (at[it] - eye[it]) / d }
         // 測れるのは手前の表面。見る向きで変わらないように、物の中心まで奥へ入れる
-        val center = FloatArray(3) { at[it] + ray[it] * min(size / 2, 0.05f) }
+        val center = FloatArray(3) { at[it] + ray[it] * inset(size) }
         val a = anchor ?: s.createAnchor(Pose.makeTranslation(at)).also { anchor = it }
         if (a.trackingState != TrackingState.TRACKING) return
         val toShelf = a.pose.inverse()
-        shelf.add(Sighting(item.id, vec(toShelf.transformPoint(center)), vec(toShelf.rotateVector(ray)), size, item.name, vision().lookOf(item.id)))
+        shelf.add(Sighting(item.id, vec(toShelf.transformPoint(center)), vec(toShelf.rotateVector(ray)), w, h, item.name, vision().lookOf(item.id)))
     }
 
-    /** 数えたけれど、今は枠が付いていない物。その場所に小さな印を出す */
+    /** 数えたけれど、今は認識が途切れている物。その場所に、覚えた大きさの枠を出す */
     private fun remembered(camera: Camera, a: Anchor, now: List<Shown>): List<Shown> {
         val drawn = now.mapNotNullTo(HashSet()) { shelf.spotOf(it.id)?.id }
         val view = FloatArray(16); val proj = FloatArray(16); val vp = FloatArray(16); val clip = FloatArray(4)
@@ -184,12 +189,44 @@ class CountRenderer(
             Matrix.multiplyMV(clip, 0, vp, 0, floatArrayOf(w[0], w[1], w[2], 1f), 0)
             if (clip[3] !in 0.1f..MAX_DISTANCE) return@mapNotNull null
             val x = (clip[0] / clip[3] + 1) / 2; val y = (1 - clip[1] / clip[3]) / 2
-            if (x !in 0f..1f || y !in 0f..1f) return@mapNotNull null
-            Shown(-spot.id, spot.name, Box(x, y, x, y), if (spot.ignored) State.IGNORED else State.REMEMBERED)
+            // 大きさは手前の表面で測ったので、その距離で画面の大きさへ戻す
+            val near = max(0.1f, clip[3] - inset(spot.size))
+            val hw = spot.width * abs(proj[0]) / near / 4; val hh = spot.height * abs(proj[5]) / near / 4
+            if (x + hw < 0 || x - hw > 1 || y + hh < 0 || y - hh > 1) return@mapNotNull null
+            Shown(-spot.id, spot.name, Box(x - hw, y - hh, x + hw, y + hh), if (spot.ignored) State.IGNORED else State.REMEMBERED)
         }
     }
 
-    /** 触れた物の場所。枠のある物は追跡の番号、印だけの物は負の番号で来る */
+    private fun inset(size: Float) = min(size / 2, 0.05f)
+
+    /** ARCore が今使っている目印の点と、物の地図 */
+    private fun map(frame: ArFrame, camera: Camera, a: Anchor?): MapState {
+        val view = FloatArray(16); val proj = FloatArray(16); val vp = FloatArray(16); val clip = FloatArray(4)
+        camera.getViewMatrix(view, 0)
+        camera.getProjectionMatrix(proj, 0, 0.05f, 20f)
+        Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
+        val toShelf = a?.takeIf { it.trackingState == TrackingState.TRACKING }?.pose?.inverse()
+        val specks = ArrayList<Float>()
+        frame.acquirePointCloud().use { cloud ->
+            val p = cloud.points   // x, y, z, 確かさ の順
+            val at = FloatArray(4)
+            while (p.remaining() >= 4) {
+                p.get(at)
+                if (at[3] < 0.2f) continue
+                if (toShelf != null) space.add(vec(toShelf.transformPoint(floatArrayOf(at[0], at[1], at[2]))))
+                at[3] = 1f
+                Matrix.multiplyMV(clip, 0, vp, 0, at, 0)
+                if (clip[3] <= 0.1f) continue
+                specks += (clip[0] / clip[3] + 1) / 2; specks += (1 - clip[1] / clip[3]) / 2
+            }
+        }
+        val eye = toShelf?.transformPoint(camera.pose.translation) ?: FloatArray(3)
+        val forward = camera.pose.zAxis.let { z -> floatArrayOf(-z[0], -z[1], -z[2]) }.let { toShelf?.rotateVector(it) ?: it }
+        val things = if (toShelf == null) emptyList() else shelf.spots.map { Thing(it.at, it.name, it.ignored) }
+        return MapState(specks.toFloatArray(), things, space.points, vec(eye), vec(forward))
+    }
+
+    /** 触れた物の場所。認識が続いている物は追跡の番号、途切れた物は負の番号で来る */
     fun spotFor(item: Shown): Spot? = if (item.id < 0) shelf.spot(-item.id) else shelf.spotOf(item.id)
 
     private fun vec(p: FloatArray) = Vec3(p[0], p[1], p[2])

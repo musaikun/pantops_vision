@@ -10,7 +10,7 @@ import kotlin.math.sin
 class ShelfTest {
     private val front = Vec3(0f, 0f, -1f)
     private fun Shelf.see(track: Int, x: Float, z: Float = 0f, name: String? = "缶", times: Int = Shelf.SAMPLES, look: FloatArray? = null) =
-        repeat(times) { add(Sighting(track, Vec3(x, 0f, z), front, CAN, name, look)) }
+        repeat(times) { add(Sighting(track, Vec3(x, 0f, z), front, CAN, 0.12f, name, look)) }
 
     @Test fun 通り過ぎて戻っても_1つの物は1回だけ数える() {
         val s = Shelf()
@@ -26,6 +26,7 @@ class ShelfTest {
         assertEquals(0, s.spots.size)
         s.see(1, 0f, times = 1)
         assertEquals(1, s.spots.size)
+        assertEquals(CAN to 0.12f, s.spots.first().let { it.width to it.height })
     }
 
     @Test fun 奥行きの誤差は同じ物_同時に見える奥の物は別の物() {
@@ -88,7 +89,7 @@ class ShelfTest {
                 repeat(6) { for ((can, id) in ids) {
                     val along = (r.nextGaussian() * noise * 2).toFloat(); val x = (r.nextGaussian() * noise).toFloat()
                     val at = Vec3(can * CAN + pass * drift + x + ray.x * along, 0f, ray.z * along)
-                    s.add(Sighting(id, at, ray, CAN, "缶", null))
+                    s.add(Sighting(id, at, ray, CAN, 0.12f, "缶", null))
                 } }
             }
         }

@@ -63,6 +63,11 @@ class ItemsTest {
         assertEquals(listOf("醤油" to 1), countByName(items))
     }
 
+    @Test fun 認識が途切れた物も_同じまとまりのままにする() {
+        val items = listOf(item(1, 0.1f, 0f), item(-2, 0.21f, 0f).copy(state = State.REMEMBERED), item(3, 0.32f, 0f).copy(state = State.MEASURING))
+        assertEquals(listOf("醤油" to 2), groupNeighbours(items).map { it.name to it.members.size })
+    }
+
     @Test fun 迷って名前を出さないときも_近い品目は候補に出す() {
         val l = library()
         l.teach("醤油", soy); l.teach("減塩醤油", unit(floatArrayOf(1f, 0.02f, 0.1f))); l.teach("酢", vinegar)

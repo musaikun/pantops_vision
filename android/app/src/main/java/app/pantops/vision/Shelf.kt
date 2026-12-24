@@ -3,11 +3,17 @@ package app.pantops.vision
 import kotlin.math.max
 import kotlin.math.sqrt
 
-/** 追っている物を1回測った結果。[at] は物の中心、[ray] はカメラから物への向き（長さ1）、[size] は幅と高さの小さい方。単位はm */
-class Sighting(val track: Int, val at: Vec3, val ray: Vec3, val size: Float, val name: String?, val look: FloatArray?)
+/** 追っている物を1回測った結果。[at] は物の中心、[ray] はカメラから物への向き（長さ1）、単位はm */
+class Sighting(
+    val track: Int, val at: Vec3, val ray: Vec3, val width: Float, val height: Float, val name: String?, val look: FloatArray?,
+) {
+    /** 幅と高さの小さい方 */
+    val size get() = minOf(width, height)
+}
 
 /** 棚の上の1つの物。同じ場所に戻ってきたら、同じ物として扱う */
-class Spot(val id: Int, var at: Vec3, var size: Float) {
+class Spot(val id: Int, var at: Vec3, var width: Float, var height: Float) {
+    val size get() = minOf(width, height)
     var name: String? = null
     /** 人が選んだ名前は、見分けの結果で変えない */
     var chosen = false
@@ -61,13 +67,13 @@ class Shelf {
         pending.remove(track)
         val (center, _) = Experiment.combine(seen.map { it.at })
         val last = seen.last()
-        val s = Sighting(track, center, last.ray, seen.map { it.size }.sorted()[seen.size / 2], last.name, last.look)
+        val s = Sighting(track, center, last.ray, middle(seen.map { it.width }), middle(seen.map { it.height }), last.name, last.look)
         val taken = bound.values.toSet()
         val free = all.values.filter { it.id !in taken && matches(it, s) }.minByOrNull { it.at.distanceTo(s.at) }
         if (free != null) { bound[track] = free.id; refresh(free, s); return }
         // 1つの物に枠が2つ付いた。もう数えてあるので足さない
         if (all.values.any { it.id in taken && it.at.distanceTo(s.at) < reach(it, s) }) return
-        val spot = Spot(nextId++, s.at, s.size)
+        val spot = Spot(nextId++, s.at, s.width, s.height)
         all[spot.id] = spot
         bound[track] = spot.id
         refresh(spot, s)
@@ -79,7 +85,8 @@ class Shelf {
         // 空間の補正に付いていけるように、新しい値にも重みを残す
         val w = 1f / minOf(spot.times, 20)
         spot.at = Vec3(mix(spot.at.x, s.at.x, w), mix(spot.at.y, s.at.y, w), mix(spot.at.z, s.at.z, w))
-        spot.size = mix(spot.size, s.size, w)
+        spot.width = mix(spot.width, s.width, w)
+        spot.height = mix(spot.height, s.height, w)
         if (s.look != null) spot.look = s.look
         if (s.name != null && !spot.chosen) {
             spot.votes[s.name] = (spot.votes[s.name] ?: 0) + 1
@@ -117,6 +124,7 @@ class Shelf {
 
     val unknown get() = all.values.count { !it.ignored && it.name == null }
 
+    private fun middle(v: List<Float>) = v.sorted()[v.size / 2]
     private fun mix(a: Float, b: Float, w: Float) = a * (1 - w) + b * w
 
     companion object {
