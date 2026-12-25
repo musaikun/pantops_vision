@@ -29,6 +29,7 @@ class Vision(
     private val library = ItemLibrary(File(context.filesDir, "items.bin"))
     private val identities = Identities(library)
     private val tracker = Tracker()
+    private val sweep = Sweep()
 
     private var lookBroken = false   // worker だけが触る
     private var last: Frame? = null
@@ -59,15 +60,16 @@ class Vision(
         sinceSent = ArrayList()
         if (workBuffer.size != f.px.size) workBuffer = ByteArray(f.px.size)
         val copy = f.copyInto(workBuffer)
+        val view = sweep.next(f.width, f.height)
         val target = if (models.canTell) identities.next(tracker.shown, now) else null
         onWorker {
             val t0 = SystemClock.elapsedRealtime()
-            val found = detector.detect(copy)
+            val found = Sweep.toScreen(detector.detect(if (view == Sweep.FULL) copy else copy.part(view)), view)
             val t1 = SystemClock.elapsedRealtime()
             onCamera {
                 detectMs = t1 - t0
                 // 認識している間にカメラが動いた分を足してから、追っている物と照らす
-                tracker.update(found.map { d -> d.copy(box = sinceSent.fold(d.box) { b, flow -> flow.move(b) }) }, t1)
+                tracker.update(found.map { d -> d.copy(box = sinceSent.fold(d.box) { b, flow -> flow.move(b) }) }, t1, view)
                 publish()
             }
             if (target != null) {

@@ -2,9 +2,12 @@ package app.pantops.vision
 
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 
 data class Track(
     val id: Int, val label: String, val box: Box, val hits: Int, val lastSeenMs: Long, val shown: Boolean, val missed: Int = 0,
+    /** 最後に見つけたのが、画面の一部を拡大した時か */
+    val zoomed: Boolean = false,
 )
 
 /**
@@ -23,7 +26,9 @@ class Tracker {
             .filter { (it.box.left + it.box.right) / 2 in 0f..1f && (it.box.top + it.box.bottom) / 2 in 0f..1f }
     }
 
-    fun update(detections: List<Detection>, nowMs: Long): List<Track> {
+    /** [view] は、認識に渡した範囲。その範囲で見つかるはずの物だけを、見失ったと数える */
+    fun update(detections: List<Detection>, nowMs: Long, view: Box = Sweep.FULL): List<Track> {
+        val zoomed = view != Sweep.FULL
         data class Pair3(val track: Int, val det: Int, val closeness: Float)
 
         val pairs = ArrayList<Pair3>()
@@ -43,20 +48,36 @@ class Tracker {
             val old = tracks[p.track]; val det = detections[p.det]
             val hits = old.hits + 1
             next += old.copy(
-                box = blend(old.box, det.box), hits = hits, lastSeenMs = nowMs, missed = 0,
+                box = blend(old.box, det.box), hits = hits, lastSeenMs = nowMs, missed = 0, zoomed = zoomed,
                 shown = old.shown || det.score >= SURE || (hits >= 2 && det.score >= LIKELY),
             )
         }
         tracks.forEachIndexed { t, track ->
-            if (t !in usedT && (track.missed < 1 || nowMs - track.lastSeenMs <= KEEP_MS)) next += track.copy(missed = track.missed + 1)
+            if (t in usedT) return@forEachIndexed
+            val expected = track.zoomed == zoomed && (!zoomed || track.box.top >= view.top && track.box.bottom <= view.bottom &&
+                track.box.left >= view.left && track.box.right <= view.right)
+            if (expected) {
+                if (track.missed < 1 || nowMs - track.lastSeenMs <= KEEP_MS) next += track.copy(missed = track.missed + 1)
+            } else next += track
         }
         detections.forEachIndexed { d, det ->
             if (d !in usedD && det.score >= LIKELY) {
-                next += Track(nextId++, det.label, det.box, 1, nowMs, det.score >= SURE)
+                // 拡大すると、1つの物の一部を別の物として拾うことがある。重なっていれば1つとみなし、大きい方を採る
+                val part = zoomed && next.any { nested(it.box, det.box) }
+                val inner = if (zoomed) emptyList() else next.filter { it.zoomed && nested(it.box, det.box) }
+                if (part || inner.size > 1) return@forEachIndexed
+                next -= inner.toSet()
+                next += Track(inner.firstOrNull()?.id ?: nextId++, det.label, det.box, 1, nowMs, det.score >= SURE || inner.any { it.shown }, zoomed = zoomed)
             }
         }
         tracks = next.sortedBy { it.id }
         return shown
+    }
+
+    /** 小さい方のほとんどが、大きい方に入っている */
+    private fun nested(a: Box, b: Box): Boolean {
+        val w = min(a.right, b.right) - max(a.left, b.left); val h = min(a.bottom, b.bottom) - max(a.top, b.top)
+        return w > 0 && h > 0 && w * h > 0.7f * min(a.area, b.area)
     }
 
     /** 認識のたびに枠が細かく震えないように、前の枠と混ぜる */
