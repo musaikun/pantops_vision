@@ -7,8 +7,8 @@ android {
         applicationId = "app.pantops.vision"
         minSdk = 24
         targetSdk = 36
-        versionCode = 20
-        versionName = "0.9.3"
+        versionCode = 21
+        versionName = "0.10.0"
         // 実機は arm64。エミュレータで試すときは -Pabi=x86_64
         ndk { abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a") }
     }
@@ -36,5 +36,11 @@ dependencies {
     // これが無いと GPU が見つからず、黙って CPU で動く
     implementation("com.google.ai.edge.litert:litert-gpu:2.5.0")
     implementation("com.google.ar:core:1.58.0")
+    // 日本語の文字の読み取り。端末の中で動く
+    implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
+    // クラウドの AI。利用者が鍵を入れて、送ると決めたときだけ使う
+    implementation("com.anthropic:anthropic-java:3.27.0")
+    // Android の外で試すときの、同じ名前の部品
+    testImplementation("org.json:json:20250517")
     testImplementation("junit:junit:4.13.2")
 }

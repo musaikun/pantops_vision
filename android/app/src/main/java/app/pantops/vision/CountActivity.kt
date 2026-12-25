@@ -2,15 +2,25 @@ package app.pantops.vision
 
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.opengl.GLSurfaceView
 import android.os.Bundle
+import android.os.Build
+import android.text.InputType
 import android.util.Log
 import android.view.View
+import android.widget.EditText
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.annotation.RequiresApi
+import androidx.core.graphics.scale
 import com.google.ar.core.Session
 import com.google.ar.core.exceptions.CameraNotAvailableException
 import com.google.ar.core.exceptions.UnavailableException
+import java.io.ByteArrayOutputStream
+import java.util.Locale
+import kotlin.math.max
 
 /** 開くとすぐ数え始める画面。空間の位置で覚えるので、通り過ぎても戻っても1つの物は1回だけ数える */
 class CountActivity : VisionActivity() {
@@ -31,7 +41,7 @@ class CountActivity : VisionActivity() {
         gl = GLSurfaceView(this)
         renderer = CountRenderer(
             rotation = { @Suppress("DEPRECATION") windowManager.defaultDisplay.rotation },
-            vision = { vision }, outliner = Outliner(models, PhoneMemo(this)), canTrace = { models.canTrace }, onState = { s -> runOnUiThread { show(s) } },
+            vision = { vision }, outliner = Outliner(models, PhoneMemo(this)), canTrace = { models.canTrace }, names = { catalog.names }, onState = { s -> runOnUiThread { show(s) } },
         )
         gl.preserveEGLContextOnPause = true
         gl.setEGLContextClientVersion(2)
@@ -126,10 +136,13 @@ class CountActivity : VisionActivity() {
     private fun lines(s: CountState) = s.totals.map { (name, n) -> getString(R.string.count_line, name, n) } +
         if (s.unknown > 0) listOf(getString(R.string.unknown, s.unknown)) else emptyList()
 
-    override fun menu() = listOf<Pair<Int, () -> Unit>>(
+    override fun menu() = (if (Build.VERSION.SDK_INT >= 26) listOf<Pair<Int, () -> Unit>>(R.string.ask_ai to ::askAi) else emptyList()) + listOf<Pair<Int, () -> Unit>>(
         R.string.total to ::showTotal, R.string.start_over to ::askStartOver,
         (if (renderer.withMap) R.string.hide_map else R.string.show_map) to ::toggleMap, R.string.open_measure to ::openMeasure,
     )
+
+    private val keys by lazy { KeyBox(this) }
+    private var sending = false
 
     private fun toggleMap() {
         renderer.withMap = !renderer.withMap
@@ -150,7 +163,7 @@ class CountActivity : VisionActivity() {
             .setNegativeButton(R.string.start_over) { _, _ -> askStartOver() }.show()
     }
 
-    override fun namesInUse() = last?.totals.orEmpty().map { it.first }
+    override fun namesInUse() = last?.totals.orEmpty().map { it.first }.filter { !it.endsWith(Shelf.GUESSED) }
 
     override fun forget(name: String) {
         super.forget(name)
@@ -158,6 +171,96 @@ class CountActivity : VisionActivity() {
     }
 
     private fun askStartOver() = confirmClear { gl.queueEvent { renderer.startOver(); runOnUiThread { map.clear() } } }
+
+    /** 名前がまだの物を、まとめて AI に聞く */
+    @RequiresApi(26)
+    private fun askAi() {
+        val key = keys.load()
+        if (key == null) { askKey(); return }
+        gl.queueEvent {
+            val photos = renderer.shelf.toAsk().map { it.id to it.photo!!.jpeg }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                val dialog = AlertDialog.Builder(this).setNeutralButton(R.string.change_key) { _, _ -> askKey() }.setNegativeButton(R.string.cancel, null)
+                if (photos.isEmpty()) dialog.setMessage(R.string.nothing_to_ask)
+                else dialog.setMessage(getString(R.string.ask_ai_confirm, photos.size, money(CloudNamer.estimate(photos.size, catalog.names))))
+                    .setPositiveButton(R.string.send) { _, _ -> sendToAi(key, photos) }
+                dialog.show()
+            }
+        }
+    }
+
+    @RequiresApi(26)
+    private fun askKey() {
+        val field = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setHint(R.string.key_hint)
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(R.string.ai_key).setMessage(R.string.ai_key_how).setView(field)
+            .setPositiveButton(R.string.use) { _, _ ->
+                val key = field.text.toString().trim()
+                if (key.isNotEmpty()) try {
+                    keys.save(key)
+                    askAi()
+                } catch (e: Exception) {
+                    Toast.makeText(this, e.message ?: e.javaClass.simpleName, Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+        if (keys.load() != null) dialog.setNeutralButton(R.string.delete_key) { _, _ -> keys.save(null) }
+        dialog.show()
+    }
+
+    @RequiresApi(26)
+    private fun sendToAi(key: String, photos: List<Pair<Int, ByteArray>>) {
+        if (sending) return
+        sending = true
+        say(getString(R.string.asking_ai, 0, photos.size))
+        network.execute {
+            var yen = 0.0; var done = 0; var named = 0; var failure: String? = null
+            val names = catalog.names; val answers = HashMap<Int, String?>()
+            try {
+                val ai = CloudNamer(key)
+                ai.use {
+                    for (part in photos.chunked(CloudNamer.BATCH)) {
+                        val a = ai.ask(part.map { shrink(it.second) }, if (names.size <= CloudNamer.MAX_NAMES) names else emptyList())
+                        yen += a.yen; done += part.size; named += a.names.size
+                        val found = a.names.mapValues { (_, n) -> if (n in names) n else nameFromText(n, names) ?: n }
+                        part.forEachIndexed { i, (id, _) -> answers[id] = found[i] }
+                        gl.queueEvent { part.forEachIndexed { i, (id, _) -> renderer.shelf.spot(id)?.let { it.asked = true; found[i]?.let { n -> it.guess = n } } } }
+                        runOnUiThread { say(getString(R.string.asking_ai, done, photos.size)) }
+                    }
+                }
+            } catch (e: Throwable) {
+                // 部品がこの機種で動かないときは Error で来る
+                Log.w(TAG, "AI に聞けない", e)
+                failure = e.message ?: e.javaClass.simpleName
+                Report.add("AI: ${e.javaClass.simpleName} ${e.message}")
+            }
+            gl.queueEvent {
+                val rows = answers.keys.mapNotNull { renderer.shelf.spot(it) }
+                    .joinToString("\n") { "・${answers[it.id] ?: getString(R.string.no_answer)}　←　${it.read?.replace('\n', ' ')?.take(40) ?: getString(R.string.no_text)}" }
+                runOnUiThread {
+                    sending = false
+                    if (isDestroyed) return@runOnUiThread
+                    say(null)
+                    val head = getString(R.string.ai_result, done, named, money(yen))
+                    AlertDialog.Builder(this).setTitle(R.string.ask_ai).setMessage(listOfNotNull(failure, head, rows).joinToString("\n\n"))
+                        .setPositiveButton(R.string.close, null).show()
+                }
+            }
+        }
+    }
+
+    /** 送る写真は、文字が読める範囲で小さくする。費用は写真の広さで決まる */
+    private fun shrink(jpeg: ByteArray): ByteArray {
+        val b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+        val k = SEND / max(b.width, b.height).toFloat()
+        if (k >= 1) return jpeg
+        return ByteArrayOutputStream().also { b.scale((b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1)).compress(Bitmap.CompressFormat.JPEG, 88, it) }.toByteArray()
+    }
+
+    private fun money(yen: Double) = String.format(Locale.JAPAN, if (yen < 1) "%.2f" else "%.1f", yen)
 
     private fun openMeasure() = confirmClear {
         measuring = true
@@ -182,7 +285,7 @@ class CountActivity : VisionActivity() {
         }
         asking = true
         val look = PendingLook()
-        val picker = ItemPicker(this, item.name, catalog.names)
+        val picker = ItemPicker(this, item.name?.takeIf { !it.endsWith(Shelf.GUESSED) }, catalog.names)
         val spot = item.takeIf { it.state != State.MEASURING }
         picker.show(
             onPick = { name ->
@@ -200,10 +303,19 @@ class CountActivity : VisionActivity() {
             },
             onLoad = ::askCatalog, onClosed = { asking = false },
         )
-        if (spot != null) gl.queueEvent { renderer.spotFor(spot)?.photo?.let { p -> runOnUiThread { picker.setPhoto(p) } } }
+        if (spot != null) gl.queueEvent {
+            val s = renderer.spotFor(spot) ?: return@queueEvent
+            val p = s.photo; val guess = s.guess; val read = s.read
+            runOnUiThread { p?.let(picker::setPhoto); picker.setHints(guess, read) }
+        }
         vision.pick(item, names = { taught -> runOnUiThread { picker.addTaught(taught) } }) { v, similar ->
             // 認識が途切れている物は、今そこに写っている物と限らないので、今の見た目は使わない
             if (item.id > 0) runOnUiThread { if (v != null) { look.set(v); picker.setSimilar(similar) } }
         }
+    }
+
+    private companion object {
+        /** AI に送る写真の長い辺 */
+        const val SEND = 640
     }
 }

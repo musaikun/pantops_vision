@@ -8,7 +8,7 @@ import java.text.Normalizer
 
 /** 店の品目の一覧。名前だけを端末の中に置く */
 class Catalog(private val file: File) {
-    var names: List<String> = if (file.exists()) file.readLines().filter { it.isNotEmpty() } else emptyList()
+    @Volatile var names: List<String> = if (file.exists()) file.readLines().filter { it.isNotEmpty() } else emptyList()
         private set
 
     fun replace(names: List<String>) {
@@ -79,7 +79,7 @@ private fun parseTable(text: String): List<List<String>> {
 }
 
 /** 全角と半角、大文字と小文字、ひらがなとカタカナ、空白の違いを無くす */
-private fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFKC).lowercase()
+fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFKC).lowercase()
     .map { if (it in 'ァ'..'ヶ') it - 0x60 else it }.filterNot { it.isWhitespace() }.joinToString("")
 
 /** 空白で区切った言葉を全部含む名前。頭から合う物が先 */

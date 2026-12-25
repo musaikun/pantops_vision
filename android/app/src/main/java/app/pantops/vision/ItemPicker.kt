@@ -14,11 +14,15 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.TextView
 
 /** 品目を選ぶ窓。見た目が近い品目 → 一覧の順に並べ、文字を入れると絞る。一覧に無い名前もそのまま使える */
 class ItemPicker(private val activity: Activity, private val current: String?, catalog: List<String>) {
     private var names = catalog
-    private var similar = listOf<String>()
+    private var hints = listOf<String>()
+    private var alike = listOf<String>()
+    private val similar get() = (hints + alike).distinct()
+    private val note = TextView(activity).apply { visibility = View.GONE; maxLines = 4 }
     private var rows = listOf<String>()   // 画面の行と同じ並びの品目名
     private val search = EditText(activity)
     private val list = ListView(activity)
@@ -43,6 +47,7 @@ class ItemPicker(private val activity: Activity, private val current: String?, c
             orientation = LinearLayout.VERTICAL
             setPadding((20 * dp).toInt(), 0, (20 * dp).toInt(), 0)
             addView(photo)
+            addView(note)
             addView(search)
             addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (300 * dp).toInt(), 1f))
         }
@@ -76,13 +81,24 @@ class ItemPicker(private val activity: Activity, private val current: String?, c
         photo.visibility = View.VISIBLE
     }
 
+    /** 読めた文字と、推した名前を見せる。推した名前は一覧の一番上に出す */
+    fun setHints(guess: String?, read: String?) {
+        hints = listOfNotNull(guess)
+        if (!read.isNullOrBlank()) {
+            note.text = activity.getString(R.string.read_text, read.replace('\n', ' '))
+            note.visibility = View.VISIBLE
+            hints = (hints + matchText(read, names).take(3).map { it.first }).distinct()
+        }
+        refresh()
+    }
+
     /** 一覧に無くても、前に教えた名前は選べる */
     fun addTaught(taught: List<String>) { names = (names + taught).distinct(); refresh() }
 
     /** 見た目を読み終わったら、近い品目を上に足す。指の下で行がずれないように、触った後は変えない */
     fun setSimilar(s: List<String>) {
         if (search.text.isNotEmpty() || list.firstVisiblePosition > 0) return
-        similar = s
+        alike = s
         refresh()
     }
 

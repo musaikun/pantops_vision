@@ -29,6 +29,13 @@ class Spot(val id: Int, var at: Vec3, var width: Float, var height: Float) {
     /** 人が選んだ名前は、見分けの結果で変えない */
     var chosen = false
     var ignored = false
+    /** 写真から読めた文字 */
+    @Volatile var read: String? = null
+    /** 文字や AI から推した名前。人が認めるまでは [name] にしない */
+    @Volatile var guess: String? = null
+    var asked = false
+    /** 画面に出す名前。推した名前には印を付ける */
+    val label get() = name ?: guess?.let { it + Shelf.GUESSED }
     var look: FloatArray? = null
     /** 今までで一番きれいに写った1枚 */
     var photo: Photo? = null
@@ -141,7 +148,14 @@ class Shelf {
 
     fun clear() { all.clear(); bound.clear(); pending.clear() }
 
-    fun choose(spot: Spot, name: String) { spot.name = name; spot.chosen = true; spot.ignored = false }
+    fun choose(spot: Spot, name: String) {
+        // 推した名前を認めたら、同じ名前と推したほかの物にも付ける
+        if (spot.name == null && spot.guess == name) for (s in all.values) if (s.name == null && s.guess == name) s.name = name
+        spot.name = name; spot.chosen = true; spot.ignored = false
+    }
+
+    /** AI に聞く物。名前がまだで、写真があり、まだ聞いていない物 */
+    fun toAsk() = all.values.filter { it.name == null && !it.ignored && !it.asked && it.photo != null }
 
     /** 新しく教わった後、まだ名前の無い物を見直す。もう写っていない物にも名前が付く */
     fun rematch(match: (FloatArray) -> String?) {
@@ -149,19 +163,20 @@ class Shelf {
     }
 
     fun forget(name: String) {
-        for (s in all.values) { s.votes.remove(name); if (s.name == name) { s.name = null; s.chosen = false } }
+        for (s in all.values) { s.votes.remove(name); if (s.guess == name) s.guess = null; if (s.name == name) { s.name = null; s.chosen = false } }
     }
 
     /** 品目ごとの個数。多い順 */
-    fun totals(): List<Pair<String, Int>> = all.values.filter { !it.ignored }.mapNotNull { it.name }.groupingBy { it }.eachCount()
+    fun totals(): List<Pair<String, Int>> = all.values.filter { !it.ignored }.mapNotNull { it.label }.groupingBy { it }.eachCount()
         .toList().sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
 
-    val unknown get() = all.values.count { !it.ignored && it.name == null }
+    val unknown get() = all.values.count { !it.ignored && it.label == null }
 
     private fun middle(v: List<Float>) = v.sorted()[v.size / 2]
     private fun mix(a: Float, b: Float, w: Float) = a * (1 - w) + b * w
 
     companion object {
+        const val GUESSED = "？"
         /** 場所を決めるまでに測る回数 */
         const val SAMPLES = 3
         /** 続けて何回見つからなければ消すか */

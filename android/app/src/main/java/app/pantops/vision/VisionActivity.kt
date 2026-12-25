@@ -53,7 +53,7 @@ abstract class VisionActivity : ComponentActivity() {
     protected lateinit var models: Models
     protected lateinit var catalog: Catalog
     private lateinit var updater: Updater
-    private val network = Executors.newFixedThreadPool(2)
+    protected val network = Executors.newFixedThreadPool(2)
     private var progress: String? = null   // 取得の進み具合。あるあいだは下の行に出す
     private var failure: String? = null
     private var fetching = false
@@ -198,7 +198,7 @@ abstract class VisionActivity : ComponentActivity() {
         }
     }
 
-    private fun say(s: String?) {
+    protected fun say(s: String?) {
         progress = s
         tell(null)
     }

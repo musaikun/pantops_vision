@@ -49,7 +49,7 @@ data class CountState(
  * [shelf] は GL のスレッドだけが触る
  */
 class CountRenderer(
-    private val rotation: () -> Int, private val vision: () -> Vision, private val outliner: Outliner, private val canTrace: () -> Boolean, private val onState: (CountState) -> Unit,
+    private val rotation: () -> Int, private val vision: () -> Vision, private val outliner: Outliner, private val canTrace: () -> Boolean, private val names: () -> List<String>, private val onState: (CountState) -> Unit,
 ) : GLSurfaceView.Renderer {
     @Volatile var session: Session? = null
     val shelf = Shelf()
@@ -68,6 +68,8 @@ class CountRenderer(
     private val tracer = Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
     @Volatile private var tracing = false
     @Volatile private var traceBroken = false
+    private val reader = Reader()
+    private var readBroken = false   // tracer だけが触る
     private var path = emptyList<Vec3>()
     private var floor: Float? = null
 
@@ -198,7 +200,7 @@ class CountRenderer(
 
     private fun label(i: Shown): Shown {
         val spot = shelf.spotOf(i.id) ?: return i.copy(state = State.MEASURING)
-        return i.copy(name = spot.name, state = if (spot.ignored) State.IGNORED else State.COUNTED, outline = spot.photo?.outline)
+        return i.copy(name = spot.label, state = if (spot.ignored) State.IGNORED else State.COUNTED, outline = spot.photo?.outline)
     }
 
     private fun measure(s: Session, frame: ArFrame, camera: Camera, item: Shown) {
@@ -228,6 +230,21 @@ class CountRenderer(
         val toShelf = a.pose.inverse()
         shelf.add(Sighting(item.id, vec(toShelf.transformPoint(center)), vec(toShelf.rotateVector(ray)), w, h, item.name, vision().lookOf(item.id)))
         shelf.spotOf(item.id)?.let { photograph(it, b, level(vec(toShelf.rotateVector(ray)))) }
+    }
+
+    /** ラベルの文字を読む。品目の一覧と照らして1つに決まれば、名前を推す */
+    private fun read(spot: Spot, full: Bitmap) {
+        try {
+            val text = reader.read(full)
+            // 写真を取り直して読みにくくなったら、前に読めた文字を残す
+            if (bare(text).length <= bare(spot.read.orEmpty()).length) return
+            spot.read = text
+            if (!spot.asked) nameFromText(text, names())?.let { spot.guess = it }
+        } catch (e: Exception) {
+            Log.w("Vision", "文字を読めない", e)
+            Report.add("文字: ${e.javaClass.simpleName} ${e.message}")
+            readBroken = true
+        }
     }
 
     /** 認識が1回終わるたびに、見えるはずなのに見つからなかった物を確かめる */
@@ -266,9 +283,9 @@ class CountRenderer(
         spot.photo = Photo(jpeg, thumb, f.width, f.height, q, facing, thumb.scale(1, 1)[0, 0], boxInside(box)).apply { outline = old?.outline; cut = old?.cut }
     }
 
-    /** 残した写真から、1つずつ輪郭を取る。今写っている物を先に */
+    /** 残した写真から、1つずつ輪郭を取り、文字を読む。今写っている物を先に */
     private fun trace(now: List<Shown>) {
-        if (tracing || traceBroken || !canTrace()) return
+        if (tracing || !canTrace()) return
         val spot = (now.asSequence().mapNotNull { shelf.spotOf(it.id) } + shelf.spots.asSequence()).firstOrNull { it.photo?.traced == false && !it.ignored } ?: return
         val photo = spot.photo!!
         photo.traced = true
@@ -276,7 +293,8 @@ class CountRenderer(
         tracer.execute {
             try {
                 val full = BitmapFactory.decodeByteArray(photo.jpeg, 0, photo.jpeg.size)
-                val line = outliner.trace(full, photo.box)
+                if (!readBroken) read(spot, full)
+                val line = if (traceBroken) null else outliner.trace(full, photo.box)
                 if (line != null) {
                     val b = photo.box
                     val inBox = FloatArray(line.size) { if (it % 2 == 0) (line[it] - b.left) / (b.right - b.left) else (line[it] - b.top) / (b.bottom - b.top) }
@@ -309,7 +327,7 @@ class CountRenderer(
             val near = max(0.1f, clip[3] - inset(spot.size))
             val hw = spot.width * abs(proj[0]) / near / 4; val hh = spot.height * abs(proj[5]) / near / 4
             if (x + hw < 0 || x - hw > 1 || y + hh < 0 || y - hh > 1) return@mapNotNull null
-            Shown(-spot.id, spot.name, Box(x - hw, y - hh, x + hw, y + hh), if (spot.ignored) State.IGNORED else State.REMEMBERED, spot.photo?.outline)
+            Shown(-spot.id, spot.label, Box(x - hw, y - hh, x + hw, y + hh), if (spot.ignored) State.IGNORED else State.REMEMBERED, spot.photo?.outline)
         }
     }
 
@@ -326,7 +344,7 @@ class CountRenderer(
         if (t - mappedMs > MAP_EVERY_MS) {
             mappedMs = t
             things = evened(shelf.spots.map {
-                Thing(it.id, it.at, it.width, it.height, it.photo?.facing ?: it.facing, it.name, it.ignored, it.photo?.let { p -> p.cut ?: p.thumb }, it.photo?.tint ?: 0, it.photo?.outline)
+                Thing(it.id, it.at, it.width, it.height, it.photo?.facing ?: it.facing, it.label, it.ignored, it.photo?.let { p -> p.cut ?: p.thumb }, it.photo?.tint ?: 0, it.photo?.outline)
             })
             val flat = s.getAllTrackables(Plane::class.java).filter { it.trackingState == TrackingState.TRACKING && it.subsumedBy == null && it.type == Plane.Type.HORIZONTAL_UPWARD_FACING }
                 .map { p ->
