@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.MotionEvent
@@ -20,7 +21,7 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
     var labelTop = 0f
 
     private val dp = resources.displayMetrics.density
-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.BLACK
@@ -28,6 +29,7 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
         isFakeBoldText = true
     }
     private val rect = RectF()
+    private val path = Path()
 
     fun show(items: List<Shown>) {
         this.items = items
@@ -44,7 +46,7 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
             if (i.state.counted) {
                 line.color = Color.WHITE
                 line.strokeWidth = 1.5f * dp
-                canvas.drawRoundRect(place(i.box, 0f), 6 * dp, 6 * dp, line)
+                shape(canvas, i, 6 * dp)
             }
             if (i.state != State.MEASURING) {
                 fill.color = 0x66000000
@@ -62,11 +64,11 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
             if (g.members.size > 1) {
                 line.strokeWidth = 1.5f * dp
                 line.alpha = 150
-                for (m in g.members) canvas.drawRoundRect(place(m, 0f), 5 * dp, 5 * dp, line)
+                for (m in g.members) shape(canvas, m, 5 * dp)
                 line.alpha = 255
             }
             line.strokeWidth = 3 * dp
-            canvas.drawRoundRect(place(g.box, if (g.members.size > 1) 4 * dp else 0f), 8 * dp, 8 * dp, line)
+            if (g.members.size > 1) canvas.drawRoundRect(place(g.box, 4 * dp), 8 * dp, 8 * dp, line) else shape(canvas, g.members[0], 8 * dp)
         }
         // 名前は最後に描く。隣の枠に隠れないように
         for (g in groups) {
@@ -79,6 +81,19 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
             canvas.drawRoundRect(rect, 5 * dp, 5 * dp, fill)
             canvas.drawText(s, left + 7 * dp, top + h - 8 * dp, text)
         }
+    }
+
+    /** 輪郭が取れていれば輪郭を、まだなら四角を描く */
+    private fun shape(canvas: Canvas, i: Shown, round: Float) {
+        val o = i.outline ?: run { canvas.drawRoundRect(place(i.box, 0f), round, round, line); return }
+        val b = i.box
+        path.rewind()
+        for (k in o.indices step 2) {
+            val x = (b.left + (b.right - b.left) * o[k]) * width; val y = (b.top + (b.bottom - b.top) * o[k + 1]) * height
+            if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        canvas.drawPath(path, line)
     }
 
     private fun place(b: Box, out: Float): RectF {

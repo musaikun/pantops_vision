@@ -5,7 +5,7 @@ import java.io.File
 
 /**
  * 認識モデル。大きいのでアプリには入れず、最初に1回だけ取ってくる。アプリの更新では取り直さない。
- * どちらも Apache 2.0（場所: D-FINE-S、品目: SigLIP 2）
+ * どちらも Apache 2.0（場所: D-FINE-S、品目: SigLIP 2、輪郭: SlimSAM）
  */
 class Models(context: Context) {
     class Spec(val url: String, val bytes: Long, val sha256: String) { val name = url.substringAfterLast('/') }
@@ -19,6 +19,10 @@ class Models(context: Context) {
     val canFind get() = has(FIND_1) && has(FIND_2)
     /** 品目を見分けられる */
     val canTell get() = has(TELL)
+
+    /** 物の輪郭を取れる */
+    val canTrace get() = has(TRACE)
+    val complete get() = ALL.all(::has)
 
     /** これから取る量 */
     val megabytesLeft get() = ALL.filterNot(::has).sumOf { it.bytes } / 1_000_000
@@ -47,6 +51,10 @@ class Models(context: Context) {
             "$HF/SigLIP2-base-patch16-224/resolve/509b5cbcf1a849f37696be08f8297c6cd3050bf4/siglip2_base_224_fp16.tflite",
             185_437_744, "a30ebb7b3ee15eaa68a18f9ab6a2ed740c15c343d25d898dc482317473320854",
         )
-        val ALL = listOf(FIND_1, FIND_2, TELL)
+        val TRACE = Spec(
+            "https://raw.githubusercontent.com/musaikun/pantops_vision/80c5362883a104db80f3fe25340d9d6e946be6cd/models/slimsam77_512_fp16.tflite",
+            20_628_736, "68ee798327440d6fda2d7cc011530ad552dcdc9ee0960833b0a7de090c4878b8",
+        )
+        val ALL = listOf(FIND_1, FIND_2, TELL, TRACE)
     }
 }

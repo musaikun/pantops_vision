@@ -107,8 +107,8 @@ fun unit(v: FloatArray): FloatArray {
     return FloatArray(v.size) { v[it] / n }
 }
 
-/** 画面に出す1つの物。name は品目名。まだ分からなければ null */
-data class Shown(val id: Int, val name: String?, val box: Box, val state: State = State.COUNTED)
+/** 画面に出す1つの物。outline は輪郭（枠に対する割合の x, y の並び）。name は品目名。まだ分からなければ null */
+data class Shown(val id: Int, val name: String?, val box: Box, val state: State = State.COUNTED, val outline: FloatArray? = null)
 
 /** 数えた／位置を測っている途中／数えたが、今は認識が途切れている／数えない */
 enum class State { COUNTED, MEASURING, REMEMBERED, IGNORED;
@@ -116,8 +116,8 @@ enum class State { COUNTED, MEASURING, REMEMBERED, IGNORED;
     val counted get() = this == COUNTED || this == REMEMBERED
 }
 
-data class Group(val name: String, val members: List<Box>) {
-    val box = Box(members.minOf { it.left }, members.minOf { it.top }, members.maxOf { it.right }, members.maxOf { it.bottom })
+data class Group(val name: String, val members: List<Shown>) {
+    val box = Box(members.minOf { it.box.left }, members.minOf { it.box.top }, members.maxOf { it.box.right }, members.maxOf { it.box.bottom })
 }
 
 /** 同じ名前で隣り合う物を、1つのまとまりにする。名前の分からない物は入れない */
@@ -131,7 +131,7 @@ fun groupNeighbours(items: List<Shown>): List<Group> {
             val near = left.filter { it.name == group[i].name && neighbours(it.box, group[i].box) }
             left.removeAll(near.toSet()); group += near; i++
         }
-        out += Group(group[0].name!!, group.map { it.box })
+        out += Group(group[0].name!!, group)
     }
     return out
 }

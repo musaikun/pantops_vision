@@ -1,9 +1,22 @@
 package app.pantops.vision
 
+import android.content.Context
+import androidx.core.content.edit
+
 /** 覚え書き。端末では SharedPreferences、テストではただの Map */
 interface Memo {
     fun get(key: String): Int?
     fun set(key: String, value: Int?)
+}
+
+class PhoneMemo(context: Context) : Memo {
+    // 版が変わったら覚え直す。直した版では GPU が使えるかもしれない
+    private val prefs = context.getSharedPreferences("how-${BuildConfig.VERSION_CODE}", Context.MODE_PRIVATE)
+    override fun get(key: String) = if (prefs.contains(key)) prefs.getInt(key, 0) else null
+    override fun set(key: String, value: Int?) {
+        // アプリごと落ちても残るように、すぐ書く
+        prefs.edit(commit = true) { if (value == null) remove(key) else putInt(key, value) }
+    }
 }
 
 /**

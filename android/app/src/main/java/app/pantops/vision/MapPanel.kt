@@ -19,7 +19,9 @@ import android.widget.FrameLayout
 import androidx.core.graphics.ColorUtils
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.sin
 
 /** 測れたものだけの模型。間取り・物・水平な面・スマホの位置を立体で見せる。なぞると回り、2本の指で広げると寄る。触れると大きく、もう一度触れると小さくなる */
 class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
@@ -223,6 +225,8 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
             else -> t.name?.let(TrackOverlay::colorOf) ?: 0xFFB8C4D0.toInt()
         }
         fun dark(k: Float) = ColorUtils.blendARGB(base, Color.BLACK, k)
+        // 輪郭が四角に近い物は、箱のまま描く
+        t.outline?.takeIf { areaOf(it) < 0.92f }?.let { solid(canvas, t, c, it, base); return }
         val u = across(view.eye, f); val d = depth(view.eye, f)
         if (view.eye.y > c[0].y) face(canvas, ColorUtils.blendARGB(base, Color.WHITE, 0.25f), c[0], c[1], c[5], c[4])
         if (u < across(c[0], f)) face(canvas, dark(0.2f), c[0], c[4], c[7], c[3])
@@ -233,6 +237,33 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         if (t.ignored) return
         val w = photo.width.toFloat(); val h = photo.height.toFloat()
         if (matrix.setPolyToPoly(floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h), 0, quad, 0, 4)) canvas.drawBitmap(photo, matrix, picture)
+    }
+
+    /** 輪郭の形を、奥へ行くほど細くしながら重ねて、丸みを出す。裏側は見えないので見当。一番手前に切り抜いた写真を貼る */
+    private fun solid(canvas: Canvas, t: Thing, c: List<Vec3>, line: FloatArray, base: Int) {
+        val front = depth(view.eye, t.facing) < depth(c[0], t.facing)
+        for (n in 0..SLICES) {
+            val turn = if (front) 1 - n / SLICES.toFloat() else n / SLICES.toFloat()
+            val k = 0.55f * sin(1.4f * turn); val thin = cos(1.4f * turn)
+            for (i in 0..3) {
+                val a = c[i]; val b = c[i + 4]
+                // 丸い物とみなし、写した面より奥は半分の厚みまで
+                if (!put(Vec3(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k), quad, 2 * i)) return
+            }
+            if (!matrix.setPolyToPoly(UNIT, 0, quad, 0, 4)) return
+            path.rewind()
+            for (i in line.indices step 2) { val x = 0.5f + (line[i] - 0.5f) * thin; if (i == 0) path.moveTo(x, line[1]) else path.lineTo(x, line[i + 1]) }
+            path.close()
+            path.transform(matrix)
+            val last = n == SLICES
+            fill.color = ColorUtils.blendARGB(base, Color.BLACK, if (last) 0.1f else 0.15f + 0.3f * turn)
+            canvas.drawPath(path, fill)
+            val photo = t.photo
+            if (last && front && photo != null && !t.ignored) {
+                val w = photo.width.toFloat(); val h = photo.height.toFloat()
+                if (matrix.setPolyToPoly(floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h), 0, quad, 0, 4)) canvas.drawBitmap(photo, matrix, picture)
+            }
+        }
     }
 
     /** スマホの位置と向き、今写っている物への線 */
@@ -269,6 +300,8 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     }
 
     private companion object {
+        const val SLICES = 7
+        val UNIT = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)
         const val TILT = 0.85f
         const val SIDE = 0.55f
         val PHONE = 0xFF2962FF.toInt()

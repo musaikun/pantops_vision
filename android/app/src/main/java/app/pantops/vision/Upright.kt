@@ -47,11 +47,20 @@ fun upright(img: Yuv, corners: FloatArray, buffer: ByteArray, maxShort: Int = MA
 
 /** 画面の中の枠が、元の映像のどこに当たるか。まわりも少しだけ入れる */
 fun cornersOf(box: Box, screen: FloatArray): FloatArray {
-    val mx = (box.right - box.left) * MARGIN; val my = (box.bottom - box.top) * MARGIN
-    val l = (box.left - mx).coerceAtLeast(0f); val r = (box.right + mx).coerceAtMost(1f)
-    val t = (box.top - my).coerceAtLeast(0f); val b = (box.bottom + my).coerceAtMost(1f)
+    val (l, t, r, b) = widened(box)
     fun at(x: Float, y: Float, k: Int) = screen[k] + (screen[2 + k] - screen[k]) * x + (screen[4 + k] - screen[k]) * y
     return floatArrayOf(at(l, t, 0), at(l, t, 1), at(r, t, 0), at(r, t, 1), at(l, b, 0), at(l, b, 1))
+}
+
+private fun widened(b: Box): Box {
+    val mx = (b.right - b.left) * MARGIN; val my = (b.bottom - b.top) * MARGIN
+    return Box((b.left - mx).coerceAtLeast(0f), (b.top - my).coerceAtLeast(0f), (b.right + mx).coerceAtMost(1f), (b.bottom + my).coerceAtMost(1f))
+}
+
+/** [cornersOf] で切り抜いた写真の中で、元の枠がどこにあるか */
+fun boxInside(box: Box): Box {
+    val w = widened(box); val sx = w.right - w.left; val sy = w.bottom - w.top
+    return Box((box.left - w.left) / sx, (box.top - w.top) / sy, (box.right - w.left) / sx, (box.bottom - w.top) / sy)
 }
 
 /** 写真としての良さ。大きく、くっきり写っているほど大きい */

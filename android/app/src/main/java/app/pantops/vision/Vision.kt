@@ -3,7 +3,6 @@ package app.pantops.vision
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
-import androidx.core.content.edit
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -24,15 +23,7 @@ class Vision(
     val camera: Executor = onCameraThread ?: ownThread!!
 
     @Volatile private var closed = false
-    private val memo = object : Memo {
-        // 版が変わったら覚え直す。直した版では GPU が使えるかもしれない
-        private val prefs = context.getSharedPreferences("how-${BuildConfig.VERSION_CODE}", Context.MODE_PRIVATE)
-        override fun get(key: String) = if (prefs.contains(key)) prefs.getInt(key, 0) else null
-        override fun set(key: String, value: Int?) {
-            // アプリごと落ちても残るように、すぐ書く
-            prefs.edit(commit = true) { if (value == null) remove(key) else putInt(key, value) }
-        }
-    }
+    private val memo = PhoneMemo(context)
     private val detector = Detector(models, memo)
     private val embedder = Embedder(models, memo)
     private val library = ItemLibrary(File(context.filesDir, "items.bin"))

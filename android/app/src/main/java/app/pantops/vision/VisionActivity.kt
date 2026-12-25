@@ -143,7 +143,7 @@ abstract class VisionActivity : ComponentActivity() {
 
     /** 認識モデルを取る（最初の1回だけ）。モバイル回線のときは、押してもらってから始める */
     private fun fetchModels(askFirst: Boolean) {
-        if (fetching || (models.canFind && models.canTell)) return
+        if (fetching || models.complete) return
         if (askFirst) {
             say(getString(R.string.needs_models))
             fetch.text = getString(R.string.fetch_models, models.megabytesLeft)

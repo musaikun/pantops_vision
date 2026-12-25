@@ -31,7 +31,7 @@ class CountActivity : VisionActivity() {
         gl = GLSurfaceView(this)
         renderer = CountRenderer(
             rotation = { @Suppress("DEPRECATION") windowManager.defaultDisplay.rotation },
-            vision = { vision }, onState = { s -> runOnUiThread { show(s) } },
+            vision = { vision }, outliner = Outliner(models, PhoneMemo(this)), canTrace = { models.canTrace }, onState = { s -> runOnUiThread { show(s) } },
         )
         gl.preserveEGLContextOnPause = true
         gl.setEGLContextClientVersion(2)

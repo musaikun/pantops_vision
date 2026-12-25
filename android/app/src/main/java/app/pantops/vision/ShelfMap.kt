@@ -18,10 +18,10 @@ class MapState(
 /** 水平な面。[edge] はふちの点を順に並べたもの */
 class Surface(val y: Float, val edge: List<Vec3>)
 
-/** [tint] は写真のだいたいの色 */
+/** [tint] は写真のだいたいの色、[outline] は輪郭（枠に対する割合の x, y の並び）。あれば [photo] は切り抜き */
 data class Thing(
     val id: Int, val at: Vec3, val width: Float, val height: Float, val facing: Vec3, val name: String?, val ignored: Boolean,
-    val photo: Bitmap? = null, val tint: Int = 0,
+    val photo: Bitmap? = null, val tint: Int = 0, val outline: FloatArray? = null,
 ) {
     val bottom get() = at.y - height / 2
 }
