@@ -1,0 +1,30 @@
+# main 以外の branch の関門。main は release.yml が同じ検査をしてから配布する
+name: ci
+on:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # 配布済みの版と比べる
+      - name: 決まりの検査
+        run: node scripts/check.mjs
+      - name: 文書の鮮度（警告だけ）
+        run: node scripts/status.mjs --check || true
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: テスト・lint・ビルド
+        working-directory: android
+        run: ./gradlew testDebugUnitTest lintDebug assembleDebug

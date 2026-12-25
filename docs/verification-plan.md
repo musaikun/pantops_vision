@@ -1,3 +1,11 @@
+---
+summary: 検証の測り方と、続ける・やめるの基準
+status: 現行
+covers:
+  - android/app/src/main/java/app/pantops/vision/MeasureActivity.kt
+  - android/app/src/main/java/app/pantops/vision/Experiment.kt
+---
+
 # 検証計画（v0.2・2026-12-24）
 
 全体の順番と通過の基準は [設計](design.md) の§15・16。ここは測り方だけを書く。
@@ -34,8 +42,8 @@ Bでは認識した枠の中心を使うので、見る角度が変わると缶�
 Aがぎりぎりの通過なら、Bでは缶の半径の分だけ奥へ補正することを先に試す。
 
 ### B. 自動で数える（Q2）
-- まず写真で試す（PoC 1）。学習済みの RF-DETR（Apache 2.0の大きさ）で **瓶** から始める。学習なしで試せる
-- 缶と箱は学習済みの種類に無い見込み。必要な分だけ自分で撮って学習する
+- まず写真で試す（PoC 1）。学習済みの D-FINE-S（Apache 2.0）で、瓶・缶・箱を学習なしで試せる
+- 店の棚で足りなければ、必要な分だけ自分で撮って学習する
 - 測る: 見えている本数に対する、見落とし・余分・二重の数。並び方は1列、2列、密集、ガラス扉ごし
 - 通過【仮】: 見えている物の95%以上を正しく数え、二重は1%以下
 
@@ -62,7 +70,7 @@ Aがぎりぎりの通過なら、Bでは缶の半径の分だけ奥へ補正す
 | 画面 | Kotlin。段階Aは標準の部品だけ、製品版は Jetpack Compose の案 | |
 | AR | ARCore | 最新版 1.58.0 |
 | 認識 | LiteRT | 最新版 2.5.0 |
-| モデル | RF-DETR Nano〜Large | Apache 2.0。TFLite・LiteRT・Core MLへ書き出せる |
+| モデル | D-FINE-S（480） | Apache 2.0。RF-DETR から替えた。比べた結果は[設計](design.md) §3・4 |
 
 **二重を防ぐ仕組み**: 認識した枠の中心を深度で空間の位置に直す → 近い印があれば同じ物とみなす → 複数回見えた物だけ数える。
 缶ごとにアンカーを作らず、棚の近くの1つを共有する（公式の勧めに合わせる）。認識は毎フレーム回さない。
@@ -81,4 +89,4 @@ Aがぎりぎりの通過なら、Bでは缶の半径の分だけ奥へ補正す
 
 - [ARCoreを有効にする](https://developers.google.com/ar/develop/java/enable-arcore) ／ [深度](https://developers.google.com/ar/develop/depth) ／ [アンカー](https://developers.google.com/ar/develop/anchors)
 - [録画と再生](https://developers.google.com/ar/develop/java/recording-and-playback/introduction) ／ [表示義務](https://developers.google.com/ar/develop/privacy-requirements)
-- [RF-DETR](https://github.com/roboflow/rf-detr) ／ [書き出し](https://rfdetr.roboflow.com/latest/exports/)
+- [D-FINE-S](https://huggingface.co/ustc-community/dfine-small-obj365)

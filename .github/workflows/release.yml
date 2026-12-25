@@ -17,6 +17,11 @@ jobs:
         working-directory: android
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # 配布済みの版と比べる
+      - name: 決まりの検査
+        working-directory: .
+        run: node scripts/check.mjs
       - uses: actions/setup-java@v5
         with:
           distribution: temurin

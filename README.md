@@ -5,6 +5,7 @@
 
 - [調査・設計・技術選定](docs/design.md)
 - [検証計画](docs/verification-plan.md)
+- 開発の決まり: [AGENTS.md](AGENTS.md)（残っているタスクは `node scripts/status.mjs`）
 
 ## アプリ（Android）
 
@@ -48,7 +49,7 @@ GPU は設定を変えて3通り試し、だめなら CPU で動く。GPU の答
 新しい版があると、画面の下に「0.4.1 に更新」と出る。押すと取ってきて入れる（約50MB。覚えた品目と認識モデルは残る）。
 確認の画面が出るのは最初だけ。Android 12 以降なら2回目からは省かれることがある。
 
-出す側は、`android/app/build.gradle.kts` の `versionCode` と `versionName` を上げて `main` に push するだけ。
+出す側は、`android/app/build.gradle.kts` の `versionCode` と `versionName` を上げて `main` に push するだけ。中身を変えたのに版が同じだと、検査で止まる。
 [release.yml](.github/workflows/release.yml) がテストしてから [Releases](https://github.com/musaikun/pantops_vision/releases) に出す。
 署名の鍵は GitHub の secret `SIGNING_KEY_BASE64`（鍵のファイルを base64 にした物）。**鍵が変わると上書きできなくなるので、なくさないこと。**
 

@@ -1,3 +1,15 @@
+---
+summary: 調査・設計・技術選定と、測った結果。User が決めたことも載る
+status: 現行
+covers:
+  - android/app/src/main/java/app/pantops/vision/Models.kt
+  - android/app/src/main/java/app/pantops/vision/Tracker.kt
+  - android/app/src/main/java/app/pantops/vision/Room.kt
+  - android/app/src/main/java/app/pantops/vision/Outline.kt
+  - android/app/src/main/java/app/pantops/vision/Reading.kt
+  - android/app/src/main/java/app/pantops/vision/CloudNamer.kt
+---
+
 # Pantops Vision 調査・設計・技術選定（v1・2026-12-24）
 
 構想書の「求める成果物」20項目への答え。`docs/requirements.md`（v0.1）はこの文書で置き換えた。
