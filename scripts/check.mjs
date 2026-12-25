@@ -23,7 +23,7 @@ for (const p of files.filter((p) => /\.(kt|py|mjs)$/.test(p))) {
 }
 
 // 2) 計算のファイルは Android を読まない（JVM のテストで確かめられるように保つ）
-const PURE = ['Catalog', 'Detection', 'Experiment', 'Flow', 'Items', 'Motion', 'Room', 'Sweep', 'Tracker', 'Upright']
+const PURE = ['Catalog', 'Detection', 'Experiment', 'Flow', 'Items', 'Lesson', 'Motion', 'Room', 'Sweep', 'Tracker', 'Upright']
 for (const p of PURE.map((n) => `${SRC}/${n}.kt`)) {
   if (!files.includes(p)) bad.push(`${p} が無い（改名したら scripts/check.mjs の PURE も直す）`)
   else for (const m of read(p).matchAll(/^import ((?:android|androidx|com\.google)\..+)$/gm)) bad.push(`${p}: ${m[1]} を読んでいる（計算は Android から離す）`)
