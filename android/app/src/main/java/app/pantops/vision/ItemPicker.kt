@@ -81,13 +81,15 @@ class ItemPicker(private val activity: Activity, private val current: String?, c
         photo.visibility = View.VISIBLE
     }
 
-    /** 読めた文字と、推した名前を見せる。推した名前は一覧の一番上に出す */
-    fun setHints(guess: String?, read: String?) {
+    /** 測った大きさ・読めた文字・推した名前を見せる。推した名前は一覧の一番上に出す */
+    fun setHints(guess: String?, read: String?, size: String? = null) {
         hints = listOfNotNull(guess)
-        if (!read.isNullOrBlank()) {
-            note.text = activity.getString(R.string.read_text, read.replace('\n', ' '))
-            note.visibility = View.VISIBLE
-            hints = (hints + matchText(read, names).take(3).map { it.first }).distinct()
+        val text = read?.takeIf { it.isNotBlank() }
+        val lines = listOfNotNull(size, text?.let { activity.getString(R.string.read_text, it.replace('\n', ' ')) })
+        note.text = lines.joinToString("\n")
+        note.visibility = if (lines.isEmpty()) View.GONE else View.VISIBLE
+        if (text != null) {
+            hints = (hints + matchText(text, names).take(3).map { it.first }).distinct()
         }
         refresh()
     }

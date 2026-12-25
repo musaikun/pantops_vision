@@ -26,6 +26,18 @@ class ItemLibrary(private val file: File) {
         save()
     }
 
+    /**
+     * 同じ物の、角度の違う見た目を足す。もう覚えた物とほぼ同じか、別の物に見えるときは足さない。
+     * 続けて何度も呼ばれるので、残すのは呼ぶ側が [save] で行う
+     */
+    fun addView(name: String, look: FloatArray): Boolean {
+        val own = samples.filter { it.first == name }
+        val near = own.maxOfOrNull { dot(it.second, look) } ?: return false
+        if (own.size >= MAX_SAMPLES || near < SAME_THING || near >= NOTHING_NEW) return false
+        samples += name to look
+        return true
+    }
+
     fun forget(name: String) {
         samples.removeAll { it.first == name }
         save()
@@ -45,7 +57,7 @@ class ItemLibrary(private val file: File) {
     private fun ranked(look: FloatArray) =
         samples.groupBy({ it.first }, { dot(it.second, look) }).mapValues { it.value.max() }.toList().sortedByDescending { it.second }
 
-    private fun save() {
+    fun save() {
         val tmp = File(file.path + ".tmp")
         DataOutputStream(tmp.outputStream().buffered()).use { s ->
             s.writeInt(samples.size)
@@ -67,6 +79,8 @@ class ItemLibrary(private val file: File) {
         /** 候補として見せるだけの下限 */
         const val MAYBE = 0.7f
         const val MAX_SAMPLES = 12
+        const val SAME_THING = 0.7f
+        const val NOTHING_NEW = 0.95f
     }
 }
 
