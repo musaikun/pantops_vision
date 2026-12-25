@@ -28,6 +28,8 @@ import com.google.ar.core.exceptions.DeadlineExceededException
 import com.google.ar.core.exceptions.SessionPausedException
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.Executors
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.abs
@@ -55,6 +57,13 @@ class CountRenderer(
     private var things = emptyList<Thing>()
     private var surfaces = emptyList<Surface>()
     private var mappedMs = 0L
+    private val room = RoomGrid()
+    private var depthMs = 0L
+    private var hasDepth: Boolean? = null
+    @Volatile private var plan = EMPTY
+    @Volatile private var planned = 0   // 数え直す前に始めた計算を捨てるため
+    private val planner = Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true } }
+    @Volatile private var planning = false
     private var path = emptyList<Vec3>()
     private var floor: Float? = null
 
@@ -82,7 +91,7 @@ class CountRenderer(
     fun startOver() { anchor?.detach(); clear() }
 
     /** AR を閉じる前に呼ぶ（基準は AR と一緒に消える）。描画が止まっている間だけ、画面のスレッドから呼べる */
-    fun clear() { anchor = null; shelf.clear(); things = emptyList(); surfaces = emptyList(); mappedMs = 0L; path = emptyList(); floor = null }
+    fun clear() { anchor = null; shelf.clear(); things = emptyList(); surfaces = emptyList(); mappedMs = 0L; room.clear(); plan = EMPTY; planned++; path = emptyList(); floor = null }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -150,6 +159,8 @@ class CountRenderer(
         val now = items
         shelf.visible(now.mapTo(HashSet()) { it.id })
         photographed = false
+        // 間取りは、物を数える前から測り始める
+        if (tracking && withMap && anchor == null) anchor = s.createAnchor(Pose.makeTranslation(camera.pose.translation))
         if (tracking && now.isNotEmpty()) {
             // 全部を毎コマ測ると重いので、順番に少しずつ
             repeat(min(PER_FRAME, now.size)) { measure(s, frame, camera, now[turn++ % now.size]) }
@@ -157,7 +168,7 @@ class CountRenderer(
         val a = anchor
         val placed = if (tracking && a?.trackingState == TrackingState.TRACKING) remembered(camera, a, now) else emptyList()
         onState(CountState(now.map(::label) + placed, shelf.totals(), shelf.unknown, tracking,
-            camera.trackingFailureReason, a?.trackingState == TrackingState.STOPPED, if (withMap && tracking && a?.trackingState == TrackingState.TRACKING) map(s, camera, a, now) else null))
+            camera.trackingFailureReason, a?.trackingState == TrackingState.STOPPED, if (withMap && tracking && a?.trackingState == TrackingState.TRACKING) map(s, frame, camera, a, now) else null))
     }
 
     private fun label(i: Shown): Shown {
@@ -233,12 +244,13 @@ class CountRenderer(
     private fun inset(size: Float) = min(size / 2, 0.05f)
 
     /** 物・水平な面・スマホの位置。測れたものだけを渡す */
-    private fun map(s: Session, camera: Camera, a: Anchor, now: List<Shown>): MapState {
+    private fun map(s: Session, frame: ArFrame, camera: Camera, a: Anchor, now: List<Shown>): MapState {
         val toShelf = a.pose.inverse()
         val eye = vec(toShelf.transformPoint(camera.pose.translation))
         val forward = vec(toShelf.rotateVector(camera.pose.zAxis.let { z -> floatArrayOf(-z[0], -z[1], -z[2]) }))
         if (path.lastOrNull().let { it == null || it.distanceTo(eye) > STEP } && path.size < MAX_STEPS) path = path + eye
         val t = SystemClock.elapsedRealtime()
+        if (t - depthMs > DEPTH_EVERY_MS && (hasDepth ?: s.hasDepth.also { hasDepth = it })) { depthMs = t; scan(frame, camera, toShelf, eye) }
         if (t - mappedMs > MAP_EVERY_MS) {
             mappedMs = t
             things = evened(shelf.spots.map {
@@ -249,11 +261,47 @@ class CountRenderer(
                     val out = toShelf.compose(p.centerPose); val xz = p.polygon
                     Surface(out.ty(), List(xz.remaining() / 2) { vec(out.transformPoint(floatArrayOf(xz.get(2 * it), 0f, xz.get(2 * it + 1)))) })
                 }.filter { it.edge.size >= 3 }
+            if (!planning) {
+                planning = true
+                val columns = room.columns(); val open = room.open(); val low = room.floor(); val n = planned
+                planner.execute {
+                    val made = Plan(wallsOf(columns), open, low)
+                    if (n == planned) plan = made
+                    planning = false
+                }
+            }
             // 床は、一番低い面。机を床と間違えないように、構えた高さから1m以上低い所だけ
-            floor = flat.minOfOrNull { it.y }?.takeIf { y -> path.maxOf { it.y } - y in 1f..2.2f }
-            surfaces = flat.filter { f -> floor.let { it == null || f.y - it > 0.1f } }
+            val hand = path.maxOf { it.y }
+            floor = listOf(flat.minOfOrNull { it.y }, plan.floor).firstOrNull { it != null && hand - it in 1f..2.2f }
+            // 小さな切れ端は、並んで見えるだけなので出さない
+            surfaces = flat.filter { f -> areaOf(f.edge) > 0.12f && floor.let { it == null || f.y - it > 0.2f } }.map(::squared)
         }
-        return MapState(things, surfaces, floor, now.mapNotNullTo(HashSet()) { shelf.spotOf(it.id)?.id }, path, eye, forward)
+        return MapState(things, surfaces, plan.walls, plan.open, floor, now.mapNotNullTo(HashSet()) { shelf.spotOf(it.id)?.id }, path, eye, forward)
+    }
+
+    /** 今の深度を間取りに足す。深度は映像と同じ向きの、粗い画像（1画素が mm の数） */
+    private fun scan(frame: ArFrame, camera: Camera, toShelf: Pose, eye: Vec3) {
+        val image = try {
+            frame.acquireDepthImage16Bits()
+        } catch (_: NotYetAvailableException) { return
+        } catch (_: ResourceExhaustedException) { return
+        } catch (_: DeadlineExceededException) { return }
+        image.use {
+            val plane = it.planes[0]; val mm = plane.buffer.order(ByteOrder.nativeOrder())
+            fun at(u: Int, v: Int) = (mm.getShort(v * plane.rowStride + u * plane.pixelStride).toInt() and 0xffff) / 1000f
+            val lens = camera.textureIntrinsics
+            val (fx, fy) = lens.focalLength; val (cx, cy) = lens.principalPoint; val (lw, lh) = lens.imageDimensions
+            val sx = it.width / lw.toFloat(); val sy = it.height / lh.toFloat()
+            val pose = toShelf.compose(camera.pose)
+            val step = max(2, it.width / 40)
+            for (v in step / 2 until it.height - 2 step step) for (u in step / 2 until it.width - 2 step step) {
+                val d = at(u, v)
+                if (d !in 0.4f..FAR) continue
+                // 物のふちは、手前と奥の間の、何も無い所の値になる
+                if (abs(at(u + 2, v) - d) > 0.04f * d || abs(at(u, v + 2) - d) > 0.04f * d) continue
+                room.add(eye, vec(pose.transformPoint(floatArrayOf((u - cx * sx) / (fx * sx) * d, (cy * sy - v) / (fy * sy) * d, -d))))
+            }
+        }
     }
 
     /** 触れた物の場所。認識が続いている物は追跡の番号、途切れた物は負の番号で来る */
@@ -272,6 +320,10 @@ class CountRenderer(
         const val THUMB = 160f
         const val STEP = 0.15f
         const val MAX_STEPS = 2000
-        const val MAP_EVERY_MS = 500L
+        const val MAP_EVERY_MS = 700L
+        const val DEPTH_EVERY_MS = 150L
+        /** 深度を使う距離。遠いほど粗くなる */
+        const val FAR = 4.5f
+        val EMPTY = Plan(emptyList(), emptyList(), null)
     }
 }

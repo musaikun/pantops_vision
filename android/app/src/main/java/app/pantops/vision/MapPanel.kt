@@ -21,7 +21,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.min
 
-/** 測れたものだけの模型。物・水平な面・スマホの位置を立体で見せる。なぞると回り、2本の指で広げると寄る。触れると大きく、もう一度触れると小さくなる */
+/** 測れたものだけの模型。間取り・物・水平な面・スマホの位置を立体で見せる。なぞると回り、2本の指で広げると寄る。触れると大きく、もう一度触れると小さくなる */
 class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     private var state: MapState? = null
     private var shownMs = 0L
@@ -102,12 +102,12 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
 
     /** スマホと近くの物が入るように、中心と広さを少しずつ合わせる */
     private fun aim(s: MapState) {
-        val all = s.things.map { it.at }.filter { it.distanceTo(s.eye) < 5f } + s.eye
+        val all = (s.things.map { it.at } + s.walls.flatMap { listOf(Vec3(it.x0, it.bottom, it.z0), Vec3(it.x1, it.top, it.z1)) }).filter { it.distanceTo(s.eye) < 6f } + s.eye
         val want = Vec3((all.minOf { it.x } + all.maxOf { it.x }) / 2, (all.minOf { it.y } + all.maxOf { it.y }) / 2, (all.minOf { it.z } + all.maxOf { it.z }) / 2)
         val old = pivot
         fun ease(a: Float, b: Float) = a + (b - a) * 0.08f
         pivot = if (old == null) want else Vec3(ease(old.x, want.x), ease(old.y, want.y), ease(old.z, want.z))
-        val wide = (all.maxOf { it.distanceTo(want) } + 0.25f).coerceIn(0.5f, 5f)
+        val wide = (all.maxOf { it.distanceTo(want) } + 0.25f).coerceIn(0.5f, 6f)
         radius = if (old == null) wide else ease(radius, wide)
         // スマホの斜め後ろから見る。少し向きを変えただけでは回さない。大きく見ている間は止める
         val now = headingOf(s.forward) + SIDE
@@ -127,6 +127,8 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         scale = min(width, height) / 2f
         s.floor?.let { ground(canvas, s, it) }
         trail(canvas, s)
+        val (front, behind) = s.walls.sortedByDescending { far(Vec3((it.x0 + it.x1) / 2, 0f, (it.z0 + it.z1) / 2)) }.partition { between(it, s.eye) }
+        behind.forEach { wall(canvas, it, s.floor, false) }
         // 上から見下ろすので、低い面から順に重ね、その間に載っている物を遠い順に描けば前後が合う
         val rest = s.things.sortedByDescending { far(it.at) }.toMutableList()
         for (f in s.surfaces.sortedBy { it.y }) {
@@ -136,6 +138,7 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
             surface(canvas, f)
         }
         rest.forEach { box(canvas, it) }
+        front.forEach { wall(canvas, it, s.floor, true) }
         sight(canvas, s)
         if (big) {
             labels(canvas, s)
@@ -162,16 +165,29 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         return true
     }
 
-    /** 床の高さは測った値。広さは、物と歩いた跡が入る分だけ描く */
+    /** 深度で見えた床。部屋の形がそのまま出る */
     private fun ground(canvas: Canvas, s: MapState, y: Float) {
-        val all = s.things.map { it.at } + s.path + s.eye
-        val x0 = all.minOf { it.x } - 0.5f; val x1 = all.maxOf { it.x } + 0.5f; val z0 = all.minOf { it.z } - 0.5f; val z1 = all.maxOf { it.z } + 0.5f
-        // カメラの後ろへ回る所だけ省けるように、分けて塗る
-        val n = 8
-        for (i in 0 until n) for (j in 0 until n) {
-            val a = x0 + (x1 - x0) * i / n; val b = x0 + (x1 - x0) * (i + 1) / n + 0.01f; val c = z0 + (z1 - z0) * j / n; val d = z0 + (z1 - z0) * (j + 1) / n + 0.01f
-            face(canvas, FLOOR, Vec3(a, y, c), Vec3(b, y, c), Vec3(b, y, d), Vec3(a, y, d))
-        }
+        val h = RoomGrid.CELL + 0.01f
+        for (r in s.open) face(canvas, FLOOR, Vec3(r.x0, y, r.z), Vec3(r.x1, y, r.z), Vec3(r.x1, y, r.z + h), Vec3(r.x0, y, r.z + h))
+    }
+
+    /** 縦の面。手前にある物は、部屋の中が見えるように透かす */
+    private fun wall(canvas: Canvas, w: Wall, floor: Float?, near: Boolean) {
+        // 床の近くまで測れていれば、床まで下ろす
+        val low = if (floor != null && w.bottom - floor < 0.6f) floor else w.bottom
+        val a = Vec3(w.x0, w.top, w.z0); val b = Vec3(w.x1, w.top, w.z1)
+        val light = 0.80f + 0.14f * abs(w.x1 - w.x0) / w.length   // 向きで明るさを変え、角を見分けやすくする
+        val g = (255 * light).toInt()
+        if (!face(canvas, if (near) 0x38FFFFFF else Color.rgb(g, g, g), a, b, Vec3(b.x, low, b.z), Vec3(a.x, low, a.z))) return
+        line.color = if (near) 0x99FFFFFF.toInt() else Color.WHITE; line.strokeWidth = (if (small != null) 3f else 2f) * dp
+        canvas.drawLine(quad[0], quad[1], quad[2], quad[3], line)
+        if (near) canvas.drawLine(quad[4], quad[5], quad[6], quad[7], line)
+    }
+
+    /** 見る人とスマホの間をさえぎる側か */
+    private fun between(w: Wall, eye: Vec3): Boolean {
+        fun side(p: Vec3) = (w.x1 - w.x0) * (p.z - w.z0) - (w.z1 - w.z0) * (p.x - w.x0)
+        return side(view.eye) * side(eye) < 0
     }
 
     /** 歩いた跡。床が分かれば床に、まだならスマホの高さに描く */
@@ -253,10 +269,10 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     }
 
     private companion object {
-        const val TILT = 0.55f
+        const val TILT = 0.85f
         const val SIDE = 0.55f
         val PHONE = 0xFF2962FF.toInt()
-        val BACK = 0xFFD5D6D8.toInt()
+        val BACK = 0xFFC3C6CA.toInt()
         val FLOOR = 0xFFF4F4F5.toInt()
     }
 }

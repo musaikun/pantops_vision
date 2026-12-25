@@ -9,10 +9,10 @@ import kotlin.math.sin
 /**
  * 裏側の地図。位置は数え始めの基準から見たもの（m）。測れたものだけを入れる。
  * [surfaces] は ARCore が見つけた水平な面（机・台・棚板など）、[floor] は床の高さ（見つかるまで null）、
- * [seen] は今写っている物、[path] は歩いた跡
+ * [walls] と [open] は深度から起こした縦の面と床の広さ、[seen] は今写っている物、[path] は歩いた跡
  */
 class MapState(
-    val things: List<Thing>, val surfaces: List<Surface>, val floor: Float?, val seen: Set<Int>, val path: List<Vec3>, val eye: Vec3, val forward: Vec3,
+    val things: List<Thing>, val surfaces: List<Surface>, val walls: List<Wall>, val open: List<FloorRun>, val floor: Float?, val seen: Set<Int>, val path: List<Vec3>, val eye: Vec3, val forward: Vec3,
 )
 
 /** 水平な面。[edge] はふちの点を順に並べたもの */
