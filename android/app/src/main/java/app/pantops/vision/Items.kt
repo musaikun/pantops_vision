@@ -107,8 +107,8 @@ fun unit(v: FloatArray): FloatArray {
     return FloatArray(v.size) { v[it] / n }
 }
 
-/** 画面に出す1つの物。outline は輪郭（枠に対する割合の x, y の並び）。name は品目名。まだ分からなければ null */
-data class Shown(val id: Int, val name: String?, val box: Box, val state: State = State.COUNTED, val outline: FloatArray? = null)
+/** 画面に出す1つの物。found は認識で見つけた回数（最後の認識で見えなければ 0）。outline は輪郭（枠に対する割合の x, y の並び）。name は品目名。まだ分からなければ null */
+data class Shown(val id: Int, val name: String?, val box: Box, val state: State = State.COUNTED, val outline: FloatArray? = null, val found: Int = 0)
 
 /** 数えた／位置を測っている途中／数えたが、今は認識が途切れている／数えない */
 enum class State { COUNTED, MEASURING, REMEMBERED, IGNORED;

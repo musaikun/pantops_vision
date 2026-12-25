@@ -31,24 +31,30 @@ class Vision(
     private val tracker = Tracker()
     private val sweep = Sweep()
 
+    /** 認識が終わった回数と、最後に見た範囲。[camera] のスレッドで読む */
+    var rounds = 0
+        private set
+    var roundView = Sweep.FULL
+        private set
+
     private var lookBroken = false   // worker だけが触る
     private var last: Frame? = null
     private var lastGray: Gray? = null
     private var busy = false
-    private var sinceSent = ArrayList<Flow>()   // 認識に出したコマから今までの動き
+    private var sinceSent = ArrayList<Motion>()   // 認識に出したコマから今までの動き
     private var workBuffer = ByteArray(0)
     private var detectMs = 0L
     private var lookMs = 0L
     private var frameTimes = ArrayDeque<Long>()
 
-    /** [camera] から、毎コマ呼ぶ。[f] の中身は次に呼ばれるまで変えない */
-    fun onFrame(f: Frame) {
+    /** [camera] から、毎コマ呼ぶ。[f] の中身は次に呼ばれるまで変えない。[motion] は直前のコマからの動き。分からなければ映像から読む */
+    fun onFrame(f: Frame, motion: Motion? = null) {
         if (closed) return
         val now = SystemClock.elapsedRealtime()
         frameTimes.addLast(now)
         while (now - frameTimes.first() > 1000) frameTimes.removeFirst()
-        val gray = Gray.of(f)
-        lastGray?.let { val flow = Flow.between(it, gray); tracker.move(flow); if (busy) sinceSent += flow }
+        val gray = if (motion == null) Gray.of(f) else null
+        (motion ?: lastGray?.let { old -> gray?.let { Flow.between(old, it) } })?.let { tracker.move(it); if (busy) sinceSent += it }
         lastGray = gray
         last = f
         publish()
@@ -68,8 +74,10 @@ class Vision(
             val t1 = SystemClock.elapsedRealtime()
             onCamera {
                 detectMs = t1 - t0
+                rounds++
+                roundView = view
                 // 認識している間にカメラが動いた分を足してから、追っている物と照らす
-                tracker.update(found.map { d -> d.copy(box = sinceSent.fold(d.box) { b, flow -> flow.move(b) }) }, t1, view)
+                tracker.update(found.map { d -> d.copy(box = sinceSent.fold(d.box) { b, m -> m.move(b) }) }, t1, view)
                 publish()
             }
             if (target != null) {
@@ -94,7 +102,7 @@ class Vision(
     }
 
     private fun publish() {
-        val items = tracker.shown.map { t -> Shown(t.id, identities.nameOf(t.id), t.box) }
+        val items = tracker.shown.map { t -> Shown(t.id, identities.nameOf(t.id), t.box, found = if (t.missed == 0) t.hits else 0) }
         onItems(items, Speed(frameTimes.size, detectMs, lookMs, detector.how.label))
     }
 

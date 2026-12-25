@@ -40,11 +40,11 @@ class Gray(val width: Int, val height: Int, val v: IntArray) {
 }
 
 /** 直前のコマからの動き。値は画面に対する割合 */
-class Flow(private val x: FloatArray, private val y: FloatArray, private val dx: FloatArray, private val dy: FloatArray) {
+class Flow(private val x: FloatArray, private val y: FloatArray, private val dx: FloatArray, private val dy: FloatArray) : Motion {
     private val all = x.indices.toList()
 
     /** 枠の中の動きに合わせてずらす。手がかりが足りなければ画面全体の動きを使う */
-    fun move(b: Box): Box {
+    override fun move(b: Box): Box {
         val inside = all.filter { x[it] in b.left..b.right && y[it] in b.top..b.bottom }
         val use = if (inside.size >= 3) inside else all
         if (use.isEmpty()) return b

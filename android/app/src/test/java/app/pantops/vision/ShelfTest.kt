@@ -66,6 +66,37 @@ class ShelfTest {
         assertNull(s.spots.last().name)
     }
 
+    @Test fun 測った位置がばらばらなら_数えない() {
+        val s = Shelf()
+        s.visible(setOf(1))
+        for (x in listOf(0f, 0.6f, 1.2f, 1.8f)) s.see(1, x, times = 1)
+        assertEquals(0, s.spots.size)
+        s.see(1, 2f)
+        assertEquals(1, s.spots.size)
+    }
+
+    @Test fun 続けて見つからない物は消す_人が選んだ物は残す() {
+        val s = Shelf()
+        s.visible(setOf(1, 2)); s.see(1, 0f); s.see(2, 1f)
+        s.choose(s.spotOf(2)!!, "米")
+        s.visible(emptySet())
+        val (a, b) = s.spots.toList()
+        repeat(Shelf.GONE) { s.absent(a); s.absent(b) }
+        assertEquals(2, s.spots.size)
+        repeat(5) { s.absent(a); s.absent(b) }
+        assertEquals(listOf("米" to 1), s.totals())
+        assertEquals(1, s.spots.size)
+    }
+
+    @Test fun 大きな箱の真ん中が少しずれても_2つにしない() {
+        val s = Shelf()
+        fun box(track: Int, x: Float, size: Float) = repeat(Shelf.SAMPLES) { s.add(Sighting(track, Vec3(x, 0f, 0f), front, size, size, null, null)) }
+        s.visible(setOf(1, 2, 3)); box(1, 0f, 0.5f); box(2, 0.2f, 0.4f)
+        assertEquals(1, s.spots.size)
+        box(3, 0.2f, 0.07f)
+        assertEquals(2, s.spots.size)
+    }
+
     @Test fun 選んだ名前は_見分けの結果で変わらない() {
         val s = Shelf()
         s.visible(setOf(1)); s.see(1, 0f)

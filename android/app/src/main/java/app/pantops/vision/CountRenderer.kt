@@ -78,6 +78,10 @@ class CountRenderer(
     private var lastTimestamp = 0L
     private var items = listOf<Shown>()
     private var turn = 0
+    private var lastPose: Pose? = null
+    private var distance = 1.5f   // 最近測った物までの距離
+    private val measured = HashMap<Int, Int>()   // 追っている物 → 何回目に見つけた時まで測ったか
+    private var checked = 0
     private var costMs = 0L
     private var skipped = false
     private var pixels = ByteArray(0)
@@ -95,7 +99,7 @@ class CountRenderer(
     fun startOver() { anchor?.detach(); clear() }
 
     /** AR を閉じる前に呼ぶ（基準は AR と一緒に消える）。描画が止まっている間だけ、画面のスレッドから呼べる */
-    fun clear() { anchor = null; shelf.clear(); things = emptyList(); surfaces = emptyList(); mappedMs = 0L; room.clear(); plan = EMPTY; planned++; path = emptyList(); floor = null }
+    fun clear() { anchor = null; shelf.clear(); things = emptyList(); surfaces = emptyList(); mappedMs = 0L; room.clear(); plan = EMPTY; planned++; path = emptyList(); floor = null; measured.clear(); lastPose = null }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -143,8 +147,20 @@ class CountRenderer(
             upright(read(it).also { img -> raw = img }, corners, pixels, LOOK_SHORT)
         }
         pixels = f.px
-        vision().onFrame(f)
+        vision().onFrame(f, motion(frame.camera))
         return true
+    }
+
+    /** 前に認識へ渡したコマからの、カメラの動き */
+    private fun motion(camera: Camera): Motion? {
+        val now = if (camera.trackingState == TrackingState.TRACKING) camera.displayOrientedPose else null
+        val old = lastPose
+        lastPose = now
+        if (now == null || old == null) return null
+        val turn = FloatArray(16); val proj = FloatArray(16)
+        now.inverse().compose(old).toMatrix(turn, 0)
+        camera.getProjectionMatrix(proj, 0, 0.05f, 20f)
+        return CameraMotion(turn, proj, distance)
     }
 
     private fun read(image: Image): Yuv {
@@ -165,13 +181,17 @@ class CountRenderer(
         photographed = false
         // 間取りは、物を数える前から測り始める
         if (tracking && withMap && anchor == null) anchor = s.createAnchor(Pose.makeTranslation(camera.pose.translation))
-        if (tracking && now.isNotEmpty()) {
-            // 全部を毎コマ測ると重いので、順番に少しずつ
-            repeat(min(PER_FRAME, now.size)) { measure(s, frame, camera, now[turn++ % now.size]) }
+        measured.keys.retainAll(now.mapTo(HashSet()) { it.id })
+        // 認識で実際に見つけた物だけを、1回につき1度測る。追っているだけの枠は、物からずれているかもしれない
+        val fresh = now.filter { it.found > 0 && it.found != measured[it.id] }
+        if (tracking && fresh.isNotEmpty()) {
+            // 一度に測ると重いので、順番に少しずつ
+            repeat(min(PER_FRAME, fresh.size)) { measure(s, frame, camera, fresh[turn++ % fresh.size]) }
         }
         trace(now)
         val a = anchor
         val placed = if (tracking && a?.trackingState == TrackingState.TRACKING) remembered(camera, a, now) else emptyList()
+        if (tracking) check(frame, camera, placed)
         onState(CountState(now.map(::label) + placed, shelf.totals(), shelf.unknown, tracking,
             camera.trackingFailureReason, a?.trackingState == TrackingState.STOPPED, if (withMap && tracking && a?.trackingState == TrackingState.TRACKING) map(s, frame, camera, a, now) else null))
     }
@@ -203,9 +223,28 @@ class CountRenderer(
         val center = FloatArray(3) { at[it] + ray[it] * inset(size) }
         val a = anchor ?: s.createAnchor(Pose.makeTranslation(at)).also { anchor = it }
         if (a.trackingState != TrackingState.TRACKING) return
+        measured[item.id] = item.found
+        distance += (depth - distance) * 0.2f
         val toShelf = a.pose.inverse()
         shelf.add(Sighting(item.id, vec(toShelf.transformPoint(center)), vec(toShelf.rotateVector(ray)), w, h, item.name, vision().lookOf(item.id)))
         shelf.spotOf(item.id)?.let { photograph(it, b, level(vec(toShelf.rotateVector(ray)))) }
+    }
+
+    /** 認識が1回終わるたびに、見えるはずなのに見つからなかった物を確かめる */
+    private fun check(frame: ArFrame, camera: Camera, placed: List<Shown>) {
+        val rounds = vision().rounds
+        if (rounds == checked) return
+        checked = rounds
+        if (vision().roundView != Sweep.FULL) return
+        for (i in placed) {
+            val b = i.box; val spot = shelf.spot(-i.id) ?: continue
+            if (b.left < 0.05f || b.top < 0.05f || b.right > 0.95f || b.bottom > 0.95f || min(b.right - b.left, b.bottom - b.top) < BIG) continue
+            // 手前に別の物があって隠れているだけかもしれない。奥まで見通せた時だけ数える
+            val hit = frame.hitTest((b.left + b.right) / 2 * width, (b.top + b.bottom) / 2 * height).firstOrNull { it.trackable is DepthPoint } ?: continue
+            val at = anchor?.pose?.transformPoint(floatArrayOf(spot.at.x, spot.at.y, spot.at.z)) ?: return
+            val eye = camera.pose.translation
+            if (hit.distance > vec(at).distanceTo(vec(eye)) - max(0.1f, spot.size)) shelf.absent(spot)
+        }
     }
 
     /** 前よりきれいに写っていたら、写真を入れ替える。重いので1コマに1つだけ */
@@ -345,6 +384,8 @@ class CountRenderer(
     private companion object {
         const val PER_FRAME = 8
         const val EDGE = 0.01f
+        /** これより大きく写っていれば、認識でほぼ見つかる（docs/design.md） */
+        const val BIG = 1 / 8f
         const val MAX_DISTANCE = 3f
         const val SLOW_MS = 25L
         const val LOOK_SHORT = 720

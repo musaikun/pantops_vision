@@ -20,9 +20,9 @@ class Tracker {
 
     val shown get() = tracks.filter { it.shown }
 
-    /** 認識を待たずに、映像の動きに合わせて枠をずらす。画面から出た物は忘れる */
-    fun move(flow: Flow) {
-        tracks = tracks.map { it.copy(box = flow.move(it.box)) }
+    /** 認識を待たずに、カメラの動きに合わせて枠をずらす。画面から出た物は忘れる */
+    fun move(motion: Motion) {
+        tracks = tracks.map { it.copy(box = motion.move(it.box)) }
             .filter { (it.box.left + it.box.right) / 2 in 0f..1f && (it.box.top + it.box.bottom) / 2 in 0f..1f }
     }
 

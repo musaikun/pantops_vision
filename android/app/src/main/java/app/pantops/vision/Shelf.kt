@@ -3,6 +3,7 @@ package app.pantops.vision
 import android.graphics.Bitmap
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /** 追っている物を1回測った結果。[at] は物の中心、[ray] はカメラから物への向き（長さ1）、単位はm */
@@ -35,6 +36,8 @@ class Spot(val id: Int, var at: Vec3, var width: Float, var height: Float) {
     /** 最初に見た向き */
     var facing = Vec3(0f, 0f, -1f)
     internal var times = 0
+    /** 見えるはずなのに、続けて見つからなかった回数 */
+    internal var absent = 0
     internal val votes = HashMap<String, Int>()
 }
 
@@ -79,9 +82,11 @@ class Shelf {
 
     /** 何回か測った真ん中の値で場所を決める。1回だけ外れた値に引かれない */
     private fun settle(track: Int, seen: List<Sighting>) {
-        pending.remove(track)
-        val (center, _) = Experiment.combine(seen.map { it.at })
+        val (center, spread) = Experiment.combine(seen.map { it.at })
         val last = seen.last()
+        // 測った位置がばらばらなら、まだ決めない
+        if (spread > max(0.1f, 2 * last.size)) { pending[track] = Pending(ArrayList(seen.drop(1))); return }
+        pending.remove(track)
         val s = Sighting(track, center, last.ray, middle(seen.map { it.width }), middle(seen.map { it.height }), last.name, last.look)
         val taken = bound.values.toSet()
         val free = all.values.filter { it.id !in taken && matches(it, s) }.minByOrNull { it.at.distanceTo(s.at) }
@@ -98,6 +103,7 @@ class Shelf {
     private fun refresh(spot: Spot, s: Sighting) {
         pending.remove(s.track)
         spot.times++
+        spot.absent = 0
         // 空間の補正に付いていけるように、新しい値にも重みを残す
         val w = 1f / minOf(spot.times, 20)
         spot.at = Vec3(mix(spot.at.x, s.at.x, w), mix(spot.at.y, s.at.y, w), mix(spot.at.z, s.at.z, w))
@@ -119,7 +125,19 @@ class Shelf {
         return side < r && kotlin.math.abs(along) < max(2 * r, 0.08f)
     }
 
-    private fun reach(spot: Spot, s: Sighting) = (max(spot.size, s.size) / 2).coerceIn(0.02f, 0.15f)
+    private fun reach(spot: Spot, s: Sighting) = max(spot.size, s.size).let { big ->
+        // 大きな箱は測るたびに真ん中がずれる。大きさがまるで違うときは、箱の前の小物かもしれないので広げない
+        (big / 2).coerceIn(0.02f, if (big > 2.5f * min(spot.size, s.size)) 0.15f else 0.35f)
+    }
+
+    /**
+     * 画面に大きく写っているのに、認識で見つからなかった。続いたら、間違って数えたか、もう無いとみなして消す。
+     * 何度も見つけた物ほど長く待つ。人が決めた物は消さない
+     */
+    fun absent(spot: Spot) {
+        if (spot.chosen || spot.ignored) return
+        if (++spot.absent > spot.times.coerceIn(GONE, 3 * GONE)) all.remove(spot.id)
+    }
 
     fun clear() { all.clear(); bound.clear(); pending.clear() }
 
@@ -145,7 +163,9 @@ class Shelf {
 
     companion object {
         /** 場所を決めるまでに測る回数 */
-        const val SAMPLES = 5
+        const val SAMPLES = 3
+        /** 続けて何回見つからなければ消すか */
+        const val GONE = 10
     }
 }
 
