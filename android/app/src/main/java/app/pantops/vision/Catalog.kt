@@ -9,7 +9,11 @@ import java.text.Normalizer
 /** 店の品目の一覧。名前だけを端末の中に置く */
 class Catalog(private val file: File) {
     @Volatile var names: List<String> = if (file.exists()) file.readLines().filter { it.isNotEmpty() } else emptyList()
-        private set
+        private set(value) { field = value; stock = value.toHashSet() }
+    @Volatile private var stock: Set<String> = names.toHashSet()
+
+    /** 在庫の品目と確かに分かった名前か。推しただけの名前（「？」付き）は含めない。一覧がまだ無ければ、人が教えた名前はすべて在庫とみなす */
+    fun covers(name: String?) = name != null && !name.endsWith(Shelf.GUESSED) && stock.let { it.isEmpty() || name in it }
 
     fun replace(names: List<String>) {
         val tmp = File(file.path + ".tmp")

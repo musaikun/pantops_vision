@@ -52,6 +52,7 @@ class CountActivity : VisionActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         map = findViewById(R.id.map)
+        map.inStock = catalog::covers
         counts.setOnClickListener { showTotal() }
         // 戻る操作で画面を捨てると、数えた物が消える。後ろへ回すだけにする
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {

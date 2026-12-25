@@ -2,6 +2,7 @@ package app.pantops.vision
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -17,6 +18,7 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import android.widget.FrameLayout
 import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.createBitmap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -26,6 +28,12 @@ import kotlin.math.sin
 /** 測れたものだけの模型。間取り・物・水平な面・スマホの位置を立体で見せる。なぞると回り、2本の指で広げると寄る。触れると大きく、もう一度触れると小さくなる */
 class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     private var state: MapState? = null
+    var inStock: (String?) -> Boolean = { false }
+    private val painter = ScenePainter()
+    private var dots = IntArray(0)
+    private var backdrop: Bitmap? = null
+    private val whole = RectF()
+    private val coarse = Paint()
     private var shownMs = 0L
     private val dp = resources.displayMetrics.density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -69,7 +77,7 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         state = s
         // 描き直しは控えめに。カメラと認識の速さを優先する
         val now = SystemClock.uptimeMillis()
-        if (now - shownMs < 66) return
+        if (now - shownMs < if (small == null) 200 else 66) return
         shownMs = now
         aim(s)
         invalidate()
@@ -107,7 +115,7 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         val all = (s.things.map { it.at } + s.walls.flatMap { listOf(Vec3(it.x0, it.bottom, it.z0), Vec3(it.x1, it.top, it.z1)) }).filter { it.distanceTo(s.eye) < 6f } + s.eye
         val want = Vec3((all.minOf { it.x } + all.maxOf { it.x }) / 2, (all.minOf { it.y } + all.maxOf { it.y }) / 2, (all.minOf { it.z } + all.maxOf { it.z }) / 2)
         val old = pivot
-        fun ease(a: Float, b: Float) = a + (b - a) * 0.08f
+        fun ease(a: Float, b: Float) = a + (b - a) * if (small == null) 0.22f else 0.08f
         pivot = if (old == null) want else Vec3(ease(old.x, want.x), ease(old.y, want.y), ease(old.z, want.z))
         val wide = (all.maxOf { it.distanceTo(want) } + 0.25f).coerceIn(0.5f, 6f)
         radius = if (old == null) wide else ease(radius, wide)
@@ -116,7 +124,7 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         val was = heading
         if (was == null) heading = now else if (small == null) {
             val off = ((now - was + 3 * PI) % (2 * PI) - PI).toFloat()
-            if (abs(off) > 0.8f) heading = was + (off - 0.8f * (if (off > 0) 1 else -1)) * 0.06f
+            if (abs(off) > 0.8f) heading = was + (off - 0.8f * (if (off > 0) 1 else -1)) * 0.17f
         }
     }
 
@@ -128,6 +136,7 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         view = Orbit(at, (heading ?: 0f) + turn, tilt, radius * 2.7f / zoom)
         scale = min(width, height) / 2f
         s.floor?.let { ground(canvas, s, it) }
+        if (s.scenery.size > 0) { inScenery(canvas, s); finish(canvas, s, big); return }
         trail(canvas, s)
         val (front, behind) = s.walls.sortedByDescending { far(Vec3((it.x0 + it.x1) / 2, 0f, (it.z0 + it.z1) / 2)) }.partition { between(it, s.eye) }
         behind.forEach { wall(canvas, it, s.floor, false) }
@@ -141,6 +150,22 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         }
         rest.forEach { box(canvas, it) }
         front.forEach { wall(canvas, it, s.floor, true) }
+        finish(canvas, s, big)
+    }
+
+    /** 周りの風景の上に、数えた物を重ねる。風景の陰になっても見えるように、物はいつも上に描く */
+    private fun inScenery(canvas: Canvas, s: MapState) {
+        val w = (width / DOT).coerceAtLeast(1); val h = (height / DOT).coerceAtLeast(1)
+        val b = backdrop?.takeIf { it.width == w && it.height == h } ?: createBitmap(w, h).also { backdrop = it; dots = IntArray(w * h) }
+        painter.paint(s.scenery, view, s.eye, w, h, scale / DOT, dots)
+        b.setPixels(dots, 0, w, 0, 0, w, h)
+        whole.set(0f, 0f, width.toFloat(), height.toFloat())
+        canvas.drawBitmap(b, null, whole, coarse)
+        trail(canvas, s)
+        s.things.sortedByDescending { far(it.at) }.forEach { box(canvas, it) }
+    }
+
+    private fun finish(canvas: Canvas, s: MapState, big: Boolean) {
         sight(canvas, s)
         if (big) {
             labels(canvas, s)
@@ -219,14 +244,16 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
 
     private fun box(canvas: Canvas, t: Thing) {
         val c = cornersOf(t); val f = t.facing
+        val stocked = !t.ignored && inStock(t.name)
         val base = when {
             t.ignored -> Color.LTGRAY
+            stocked -> TrackOverlay.GREEN
             t.photo != null -> t.tint
             else -> t.name?.let(TrackOverlay::colorOf) ?: 0xFFB8C4D0.toInt()
         }
         fun dark(k: Float) = ColorUtils.blendARGB(base, Color.BLACK, k)
         // 輪郭が四角に近い物は、箱のまま描く
-        t.outline?.takeIf { areaOf(it) < 0.92f }?.let { solid(canvas, t, c, it, base); return }
+        t.outline?.takeIf { areaOf(it) < 0.92f }?.let { solid(canvas, t, c, it, base, stocked); return }
         val u = across(view.eye, f); val d = depth(view.eye, f)
         if (view.eye.y > c[0].y) face(canvas, ColorUtils.blendARGB(base, Color.WHITE, 0.25f), c[0], c[1], c[5], c[4])
         if (u < across(c[0], f)) face(canvas, dark(0.2f), c[0], c[4], c[7], c[3])
@@ -237,10 +264,15 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         if (t.ignored) return
         val w = photo.width.toFloat(); val h = photo.height.toFloat()
         if (matrix.setPolyToPoly(floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h), 0, quad, 0, 4)) canvas.drawBitmap(photo, matrix, picture)
+        // path には、今描いた手前の面が残っている
+        if (stocked) glass(canvas)
     }
 
+    /** 写真の上から、透ける緑で塗る */
+    private fun glass(canvas: Canvas) { fill.color = TrackOverlay.GREEN_GLASS; canvas.drawPath(path, fill) }
+
     /** 輪郭の形を、奥へ行くほど細くしながら重ねて、丸みを出す。裏側は見えないので見当。一番手前に切り抜いた写真を貼る */
-    private fun solid(canvas: Canvas, t: Thing, c: List<Vec3>, line: FloatArray, base: Int) {
+    private fun solid(canvas: Canvas, t: Thing, c: List<Vec3>, line: FloatArray, base: Int, stocked: Boolean) {
         val front = depth(view.eye, t.facing) < depth(c[0], t.facing)
         for (n in 0..SLICES) {
             val turn = if (front) 1 - n / SLICES.toFloat() else n / SLICES.toFloat()
@@ -262,6 +294,7 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
             if (last && front && photo != null && !t.ignored) {
                 val w = photo.width.toFloat(); val h = photo.height.toFloat()
                 if (matrix.setPolyToPoly(floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h), 0, quad, 0, 4)) canvas.drawBitmap(photo, matrix, picture)
+                if (stocked) glass(canvas)
             }
         }
     }
@@ -292,7 +325,7 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
             val r = RectF(quad[0] - half, quad[1] - 20 * dp, quad[0] + half, quad[1] - 3 * dp)
             if (taken.any { RectF.intersects(it, r) }) continue
             taken += r
-            fill.color = TrackOverlay.colorOf(mid.name!!)
+            fill.color = if (inStock(mid.name)) TrackOverlay.GREEN else TrackOverlay.colorOf(mid.name!!)
             canvas.drawRoundRect(r, 4 * dp, 4 * dp, fill)
             text.color = Color.BLACK
             canvas.drawText(words, quad[0], quad[1] - 8 * dp, text)
@@ -301,6 +334,8 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
 
     private companion object {
         const val SLICES = 7
+        /** 風景の1画素を、画面の何画素で描くか */
+        const val DOT = 3
         val UNIT = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)
         const val TILT = 0.85f
         const val SIDE = 0.55f

@@ -12,11 +12,12 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.hypot
 
-/** とらえている物の枠と品目名。名前の分からない物は点だけにする。棚を数える画面では、位置を測っている途中の物を薄い点で出し、数えた物は認識が途切れても枠を残す。同じ物が並んでいたら1つに囲んで個数を付ける。枠の位置はこの画面に対する割合 */
+/** とらえている物の枠と品目名。在庫の品目と分かった物は、全体を透ける緑で塗る。名前の分からない物は点だけにする。棚を数える画面では、位置を測っている途中の物を薄い点で出し、数えた物は認識が途切れても枠を残す。同じ物が並んでいたら1つに囲んで個数を付ける。枠の位置はこの画面に対する割合 */
 class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     private var items = listOf<Shown>()
     private var groups = listOf<Group>()
     var onPick: (Shown) -> Unit = {}
+    var inStock: (String?) -> Boolean = { false }
     /** 上の一覧に名前が隠れない高さ */
     var labelTop = 0f
 
@@ -60,6 +61,12 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
             canvas.drawCircle(x, y, r, fill)
         }
         for (g in groups) {
+            if (inStock(g.name)) {
+                line.color = GREEN; line.strokeWidth = 2 * dp
+                fill.color = GREEN_GLASS
+                for (m in g.members) { shape(canvas, m, 8 * dp, fill); shape(canvas, m, 8 * dp) }
+                continue
+            }
             line.color = colorOf(g.name)
             if (g.members.size > 1) {
                 line.strokeWidth = 1.5f * dp
@@ -73,7 +80,7 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
         // 名前は最後に描く。隣の枠に隠れないように
         for (g in groups) {
             val s = if (g.members.size > 1) "${g.name}　${g.members.size}" else g.name
-            fill.color = colorOf(g.name)
+            fill.color = if (inStock(g.name)) GREEN else colorOf(g.name)
             val h = text.textSize + 9 * dp; val w = text.measureText(s) + 14 * dp
             val left = (g.box.left * width).coerceIn(0f, (width - w).coerceAtLeast(0f))
             val top = (g.box.top * height - h - 2 * dp).coerceAtLeast(labelTop)
@@ -84,8 +91,8 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
     }
 
     /** 輪郭が取れていれば輪郭を、まだなら四角を描く */
-    private fun shape(canvas: Canvas, i: Shown, round: Float) {
-        val o = i.outline ?: run { canvas.drawRoundRect(place(i.box, 0f), round, round, line); return }
+    private fun shape(canvas: Canvas, i: Shown, round: Float, paint: Paint = line) {
+        val o = i.outline ?: run { canvas.drawRoundRect(place(i.box, 0f), round, round, paint); return }
         val b = i.box
         path.rewind()
         for (k in o.indices step 2) {
@@ -93,7 +100,7 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
             if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         path.close()
-        canvas.drawPath(path, line)
+        canvas.drawPath(path, paint)
     }
 
     private fun place(b: Box, out: Float): RectF {
@@ -114,8 +121,12 @@ class TrackOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs
     }
 
     companion object {
+        /** 在庫の品目と分かった印。ほかの物には使わない */
+        val GREEN = 0xFF00E676.toInt()
+        const val GREEN_GLASS = 0x6600E676
+
         fun colorOf(name: String) = COLORS[Math.floorMod(name.hashCode(), COLORS.size)]
 
-        private val COLORS = intArrayOf(0xFF4DD0E1.toInt(), 0xFFFFD54F.toInt(), 0xFFAED581.toInt(), 0xFFFF8A65.toInt(), 0xFFCE93D8.toInt(), 0xFF90CAF9.toInt())
+        private val COLORS = intArrayOf(0xFF4DD0E1.toInt(), 0xFFFFD54F.toInt(), 0xFFF48FB1.toInt(), 0xFFFF8A65.toInt(), 0xFFCE93D8.toInt(), 0xFF90CAF9.toInt())
     }
 }

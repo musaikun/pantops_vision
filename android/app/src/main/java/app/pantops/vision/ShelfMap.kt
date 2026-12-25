@@ -9,10 +9,11 @@ import kotlin.math.sin
 /**
  * 裏側の地図。位置は数え始めの基準から見たもの（m）。測れたものだけを入れる。
  * [surfaces] は ARCore が見つけた水平な面（机・台・棚板など）、[floor] は床の高さ（見つかるまで null）、
- * [walls] と [open] は深度から起こした縦の面と床の広さ、[seen] は今写っている物、[path] は歩いた跡
+ * [walls] と [open] は深度から起こした縦の面と床の広さ、[scenery] は色の付いた周りの風景、[seen] は今写っている物、[path] は歩いた跡
  */
 class MapState(
     val things: List<Thing>, val surfaces: List<Surface>, val walls: List<Wall>, val open: List<FloorRun>, val floor: Float?, val seen: Set<Int>, val path: List<Vec3>, val eye: Vec3, val forward: Vec3,
+    val scenery: Scenery = Scenery.EMPTY,
 )
 
 /** 水平な面。[edge] はふちの点を順に並べたもの */
@@ -33,8 +34,10 @@ class Orbit(pivot: Vec3, yaw: Float, pitch: Float, distance: Float) {
     val eye = Vec3(pivot.x - forward.x * distance, pivot.y - forward.y * distance, pivot.z - forward.z * distance)
 
     /** 画面の中の位置（真ん中が 0、短い辺の端が ±1、y は下が正）と奥行きを [out] に入れる。後ろなら false */
-    fun place(p: Vec3, out: FloatArray): Boolean {
-        val x = p.x - eye.x; val y = p.y - eye.y; val z = p.z - eye.z
+    fun place(p: Vec3, out: FloatArray) = place(p.x, p.y, p.z, out)
+
+    fun place(px: Float, py: Float, pz: Float, out: FloatArray): Boolean {
+        val x = px - eye.x; val y = py - eye.y; val z = pz - eye.z
         val depth = x * forward.x + y * forward.y + z * forward.z
         if (depth < 0.05f) return false
         out[0] = (x * c + z * s) / depth * FOCUS

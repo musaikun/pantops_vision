@@ -59,6 +59,9 @@ class CountRenderer(
     private var surfaces = emptyList<Surface>()
     private var mappedMs = 0L
     private val room = RoomGrid()
+    private val scene = Scene()
+    private var scenery = Scenery.EMPTY
+    private var sceneMs = 0L
     private var depthMs = 0L
     private var hasDepth: Boolean? = null
     @Volatile private var plan = EMPTY
@@ -102,7 +105,7 @@ class CountRenderer(
     fun startOver() { anchor?.detach(); clear() }
 
     /** AR を閉じる前に呼ぶ（基準は AR と一緒に消える）。描画が止まっている間だけ、画面のスレッドから呼べる */
-    fun clear() { anchor = null; shelf.clear(); things = emptyList(); surfaces = emptyList(); mappedMs = 0L; plannedMs = 0L; room.clear(); plan = EMPTY; planned++; path = emptyList(); floor = null; measured.clear(); lastPose = null }
+    fun clear() { anchor = null; shelf.clear(); things = emptyList(); surfaces = emptyList(); mappedMs = 0L; plannedMs = 0L; room.clear(); scene.clear(); scenery = Scenery.EMPTY; plan = EMPTY; planned++; path = emptyList(); floor = null; measured.clear(); lastPose = null }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -153,14 +156,16 @@ class CountRenderer(
     /** このコマの元の映像。[corners] も合わせる。取れなければ null */
     private fun grab(frame: ArFrame): Yuv? {
         raw?.let { return it }
-        val image = try {
-            frame.acquireCameraImage()
-        } catch (_: NotYetAvailableException) { return null
-        } catch (_: ResourceExhaustedException) { return null
-        } catch (_: DeadlineExceededException) { return null }
+        val image = cameraImage(frame) ?: return null
         frame.transformCoordinates2d(Coordinates2d.VIEW_NORMALIZED, floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f), Coordinates2d.IMAGE_PIXELS, corners)
         return image.use(::read).also { raw = it }
     }
+
+    private fun cameraImage(frame: ArFrame): Image? = try {
+        frame.acquireCameraImage()
+    } catch (_: NotYetAvailableException) { null
+    } catch (_: ResourceExhaustedException) { null
+    } catch (_: DeadlineExceededException) { null }
 
     /** 前に認識へ渡したコマからの、カメラの動き */
     private fun motion(camera: Camera): Motion? {
@@ -349,7 +354,8 @@ class CountRenderer(
         val forward = vec(toShelf.rotateVector(camera.pose.zAxis.let { z -> floatArrayOf(-z[0], -z[1], -z[2]) }))
         if (path.lastOrNull().let { it == null || it.distanceTo(eye) > STEP } && path.size < MAX_STEPS) path = path + eye
         val t = SystemClock.elapsedRealtime()
-        if (t - depthMs > DEPTH_EVERY_MS && (hasDepth ?: s.hasDepth.also { hasDepth = it })) { depthMs = t; scan(frame, camera, toShelf, eye) }
+        // 熱いときは、風景と間取りをゆっくり測る
+        if (t - depthMs > DEPTH_EVERY_MS * (if (vision().hot) 4 else 1) && (hasDepth ?: s.hasDepth.also { hasDepth = it })) { depthMs = t; scan(frame, camera, toShelf, eye) }
         if (t - mappedMs > MAP_EVERY_MS) {
             mappedMs = t
             things = evened(shelf.spots.map {
@@ -372,20 +378,22 @@ class CountRenderer(
             // 床は、一番低い面。机を床と間違えないように、構えた高さから1m以上低い所だけ
             val hand = path.maxOf { it.y }
             floor = listOf(flat.minOfOrNull { it.y }, plan.floor).firstOrNull { it != null && hand - it in 1f..2.2f }
+            if (t - sceneMs > SCENE_EVERY_MS) { sceneMs = t; scenery = scene.shown() }
             // 小さな切れ端は、並んで見えるだけなので出さない
             surfaces = flat.filter { f -> areaOf(f.edge) > 0.12f && floor.let { it == null || f.y - it > 0.2f } }.map(::squared)
         }
-        return MapState(things, surfaces, plan.walls, plan.open, floor, now.mapNotNullTo(HashSet()) { shelf.spotOf(it.id)?.id }, path, eye, forward)
+        return MapState(things, surfaces, plan.walls, plan.open, floor, now.mapNotNullTo(HashSet()) { shelf.spotOf(it.id)?.id }, path, eye, forward, scenery)
     }
 
-    /** 今の深度を間取りに足す。深度は映像と同じ向きの、粗い画像（1画素が mm の数） */
+    /** 今の深度を間取りと風景に足す。深度は映像と同じ向きの、粗い画像（1画素が mm の数） */
     private fun scan(frame: ArFrame, camera: Camera, toShelf: Pose, eye: Vec3) {
         val image = try {
             frame.acquireDepthImage16Bits()
         } catch (_: NotYetAvailableException) { return
         } catch (_: ResourceExhaustedException) { return
         } catch (_: DeadlineExceededException) { return }
-        image.use {
+        val photo = cameraImage(frame)
+        try { image.use {
             val plane = it.planes[0]; val mm = plane.buffer.order(ByteOrder.nativeOrder())
             fun at(u: Int, v: Int) = (mm.getShort(v * plane.rowStride + u * plane.pixelStride).toInt() and 0xffff) / 1000f
             val lens = camera.textureIntrinsics
@@ -393,14 +401,27 @@ class CountRenderer(
             val sx = it.width / lw.toFloat(); val sy = it.height / lh.toFloat()
             val pose = toShelf.compose(camera.pose)
             val step = max(2, it.width / 40)
+            // 深度の画素が、映像のどこにあたるか
+            val m = FloatArray(6)
+            frame.transformCoordinates2d(Coordinates2d.TEXTURE_NORMALIZED, floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f), Coordinates2d.IMAGE_PIXELS, m)
+            fun color(img: Image, u: Int, v: Int): Int {
+                val a = (u + 0.5f) / it.width; val b = (v + 0.5f) / it.height
+                val x = (m[0] + (m[2] - m[0]) * a + (m[4] - m[0]) * b).toInt().coerceIn(0, img.width - 1)
+                val y = (m[1] + (m[3] - m[1]) * a + (m[5] - m[1]) * b).toInt().coerceIn(0, img.height - 1)
+                fun value(p: Image.Plane, x: Int, y: Int) = p.buffer.get(y * p.rowStride + x * p.pixelStride).toInt() and 255
+                val (py, pu, pv) = img.planes
+                return rgbOf(value(py, x, y), value(pu, x / 2, y / 2), value(pv, x / 2, y / 2))
+            }
             for (v in step / 2 until it.height - 2 step step) for (u in step / 2 until it.width - 2 step step) {
                 val d = at(u, v)
                 if (d !in 0.4f..FAR) continue
                 // 物のふちは、手前と奥の間の、何も無い所の値になる
                 if (abs(at(u + 2, v) - d) > 0.04f * d || abs(at(u, v + 2) - d) > 0.04f * d) continue
-                room.add(eye, vec(pose.transformPoint(floatArrayOf((u - cx * sx) / (fx * sx) * d, (cy * sy - v) / (fy * sy) * d, -d))))
+                val p = vec(pose.transformPoint(floatArrayOf((u - cx * sx) / (fx * sx) * d, (cy * sy - v) / (fy * sy) * d, -d)))
+                room.add(eye, p)
+                if (photo != null) scene.add(eye, p, color(photo, u, v))
             }
-        }
+        } } finally { photo?.close() }
     }
 
     /** 触れた物の場所。認識が続いている物は追跡の番号、途切れた物は負の番号で来る */
@@ -424,6 +445,7 @@ class CountRenderer(
         const val MAP_EVERY_MS = 700L
         /** 壁の計算。部屋が広がるほど重い */
         const val PLAN_EVERY_MS = 3000L
+        const val SCENE_EVERY_MS = 1000L
         const val DEPTH_EVERY_MS = 150L
         /** 深度を使う距離。遠いほど粗くなる */
         const val FAR = 4.5f

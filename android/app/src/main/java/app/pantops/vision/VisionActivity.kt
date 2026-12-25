@@ -106,6 +106,7 @@ abstract class VisionActivity : ComponentActivity() {
         }
         findViewById<FrameLayout>(R.id.camera).addView(cameraView())
         overlay.onPick = ::askName
+        overlay.inStock = catalog::covers
         allow.setOnClickListener {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
         }
