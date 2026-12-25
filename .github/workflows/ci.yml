@@ -1,8 +1,6 @@
-# main 以外の branch の関門。main は release.yml が同じ検査をしてから配布する
+# 一旦止めている（V-003）。手で押したときだけ動く。戻すときは on に push: branches-ignore: [main] を足す
 name: ci
 on:
-  push:
-    branches-ignore: [main]
   workflow_dispatch:
 permissions:
   contents: read

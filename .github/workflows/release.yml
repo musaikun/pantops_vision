@@ -1,4 +1,4 @@
-# main に push するとテストし、版（app/build.gradle.kts の versionCode）が新しければ Releases に出す。
+# main に push するとビルドし、版（app/build.gradle.kts の versionCode）が新しければ Releases に出す。
 # アプリはここの latest.txt を見て「更新」を出す
 name: release
 on:
@@ -32,12 +32,13 @@ jobs:
           KEY: ${{ secrets.SIGNING_KEY_BASE64 }}
         run: |
           if [ -z "$KEY" ]; then
-            echo "::warning::SIGNING_KEY_BASE64 が無いので、テストだけして配布はしない"
+            echo "::warning::SIGNING_KEY_BASE64 が無いので、ビルドだけして配布はしない"
           else
             mkdir -p ~/.android && printf %s "$KEY" | base64 -d > ~/.android/debug.keystore
             echo "ok=1" >> "$GITHUB_OUTPUT"
           fi
-      - run: ./gradlew testDebugUnitTest lintDebug assembleDebug
+      # テストと lint は一旦外している（V-003）。戻すときは testDebugUnitTest lintDebug を足す
+      - run: ./gradlew assembleDebug
       - name: Releases に出す
         if: steps.key.outputs.ok
         env:

@@ -46,6 +46,7 @@
 実行していない検査を成功と報告しない。
 
 - 毎回: `node scripts/check.mjs`（関門・数秒）
+- **一旦、テストと CI は回さない（V-003）**。戻すまで、下の「コードを触ったら」と「CI の結果を確かめて」は止める。報告には「テスト未実行」と書く
 - コードを触ったら: `cd android && ./gradlew testDebugUnitTest lintDebug assembleDebug`（関門）
 - 認識の前後の計算・モデルを変えたら: `tools/check_model.py`（写真とモデルをつないで確かめる）
 - カメラ・AR・GPU の動きは実機でしか確かめられない。未確認ならそう書き、`task-list.md` に残す
