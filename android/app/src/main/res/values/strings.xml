@@ -51,10 +51,6 @@
     <string name="delete">消す</string>
     <string name="clear_items">読み込んだ一覧を消す</string>
     <string name="clear_items_ask">読み込んだ品目の一覧 %1$d件を消します。覚えた見た目は残ります</string>
-    <string name="learning">「%1$s」を覚えています。写したまま、ゆっくり左右に動かしてください（見た目 %2$d）</string>
-    <string name="learned">「%1$s」を覚えました（見た目 %2$d）</string>
-    <string name="size_now">この物の大きさ: 幅×高さ 約%1$s cm</string>
-    <string name="size_learned">覚えた「%1$s」: 約%2$s cm</string>
     <string name="ask_ai">AI に名前を聞く（有料）</string>
     <string name="ask_ai_confirm">名前がまだの物 %1$d個の写真を、クラウドの AI（Anthropic の Claude）へ送って名前を聞きます。\n\n費用の目安: 約%2$s円\n\n写真には、物のまわりの背景も少し写ります。</string>
     <string name="nothing_to_ask">聞く物がありません。物を写して枠が付いてから押してください。一度聞いた物は、もう聞きません</string>

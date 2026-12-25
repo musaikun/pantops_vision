@@ -84,9 +84,6 @@ class CountRenderer(
     private var distance = 1.5f   // 最近測った物までの距離
     private val measured = HashMap<Int, Int>()   // 追っている物 → 何回目に見つけた時まで測ったか
     private var checked = 0
-    /** 名前の付いた物の、測った大きさ。診断で見せる */
-    @Volatile var sizes = emptyMap<String, List<Pair<Float, Float>>>()
-        private set
     private var costMs = 0L
     private var skipped = false
     private var pixels = ByteArray(0)
@@ -209,7 +206,7 @@ class CountRenderer(
     private fun measure(s: Session, frame: ArFrame, camera: Camera, item: Shown) {
         val b = item.box
         // 画面の端で切れた物は、真ん中がずれるので測らない
-        if (!b.whole) return
+        if (b.left < EDGE || b.top < EDGE || b.right > 1 - EDGE || b.bottom > 1 - EDGE) return
         val hits = frame.hitTest((b.left + b.right) / 2 * width, (b.top + b.bottom) / 2 * height)
         // 面は使わない。物の後ろの壁や棚板を拾う
         val hit = hits.firstOrNull { it.trackable is DepthPoint } ?: hits.firstOrNull { it.trackable is Point } ?: return
@@ -255,7 +252,6 @@ class CountRenderer(
         val rounds = vision().rounds
         if (rounds == checked) return
         checked = rounds
-        sizes = shelf.sizes()
         if (vision().roundView != Sweep.FULL) return
         for (i in placed) {
             val b = i.box; val spot = shelf.spot(-i.id) ?: continue
@@ -405,6 +401,7 @@ class CountRenderer(
 
     private companion object {
         const val PER_FRAME = 8
+        const val EDGE = 0.01f
         /** これより大きく写っていれば、認識でほぼ見つかる（docs/design.md） */
         const val BIG = 1 / 8f
         const val MAX_DISTANCE = 3f

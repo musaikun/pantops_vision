@@ -104,7 +104,6 @@ abstract class VisionActivity : ComponentActivity() {
         vision = createVision { e ->
             runOnUiThread { failure = getString(R.string.detect_failed, e.message ?: e.javaClass.simpleName); tell(null) }
         }
-        vision.onLesson = ::showLesson
         findViewById<FrameLayout>(R.id.camera).addView(cameraView())
         overlay.onPick = ::askName
         allow.setOnClickListener {
@@ -132,17 +131,9 @@ abstract class VisionActivity : ComponentActivity() {
         AlertDialog.Builder(this).setItems(all.map { getString(it.first) }.toTypedArray()) { _, i -> all[i].second() }.show()
     }
 
-    private var learning: String? = null
-
-    private fun showLesson(name: String, views: Int, done: Boolean) = runOnUiThread {
-        learning = if (done) null else getString(R.string.learning, name, views)
-        tell(null)
-        if (done) Toast.makeText(this, getString(R.string.learned, name, views), Toast.LENGTH_SHORT).show()
-    }
-
     /** 困ったときだけ下の行に出す。普段は空けておく */
     protected fun tell(message: String?) {
-        status.text = failure ?: progress ?: learning ?: message ?: ""
+        status.text = failure ?: progress ?: message ?: ""
     }
 
     protected fun copy(text: String) {

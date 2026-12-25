@@ -19,7 +19,6 @@ import com.google.ar.core.Session
 import com.google.ar.core.exceptions.CameraNotAvailableException
 import com.google.ar.core.exceptions.UnavailableException
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.util.Locale
 import kotlin.math.max
 
@@ -142,7 +141,6 @@ class CountActivity : VisionActivity() {
         (if (renderer.withMap) R.string.hide_map else R.string.show_map) to ::toggleMap, R.string.open_measure to ::openMeasure,
     )
 
-    private val sizes by lazy { SizeBook(File(filesDir, "sizes.tsv")) }
     private val keys by lazy { KeyBox(this) }
     private var sending = false
 
@@ -153,9 +151,7 @@ class CountActivity : VisionActivity() {
 
     override fun speedText() = speed?.let {
         "枠 ${it.framesPerSecond}コマ/秒、認識 ${it.how}・${it.detectMs}ミリ秒、見分け ${it.lookMs}ミリ秒、数えた物 ${last?.let { s -> s.totals.sumOf { t -> t.second } + s.unknown } ?: 0}"
-    }.orEmpty() + renderer.sizes.entries.joinToString("") { (name, now) ->
-        "\n大きさcm（幅×高さ） $name: 覚えた ${sizes.of(name)?.let(::sizeText) ?: "なし"}、数えた物 ${now.take(20).joinToString(" ") { sizeText(it) }}"
-    }
+    }.orEmpty()
 
     private fun showTotal() {
         val s = last ?: return
@@ -171,7 +167,6 @@ class CountActivity : VisionActivity() {
 
     override fun forget(name: String) {
         super.forget(name)
-        sizes.forget(name)
         gl.queueEvent { renderer.shelf.forget(name) }
     }
 
@@ -294,20 +289,13 @@ class CountActivity : VisionActivity() {
         val spot = item.takeIf { it.state != State.MEASURING }
         picker.show(
             onPick = { name ->
-                // 追う番号は途中で変わるので、場所の決まった物は場所からたどる
-                fun learn(place: Int?, v: FloatArray) = vision.teach(
-                    item.id, name, v, track = { if (place == null) item.id else renderer.shelf.trackOf(place) },
-                ) { match -> renderer.shelf.rematch(match) }
                 gl.queueEvent {
                     val chosen = spot?.let(renderer::spotFor)
-                    if (chosen != null) {
-                        renderer.shelf.choose(chosen, name)
-                        sizes.add(name, chosen.width, chosen.height)
-                    }
+                    if (chosen != null) renderer.shelf.choose(chosen, name)
                     // 認識が途切れている物は、数えたときの見た目で覚える
-                    if (item.id < 0) chosen?.look?.let { v -> learn(chosen.id, v) }
+                    if (item.id < 0) chosen?.look?.let { v -> vision.teach(item.id, name, v) { match -> renderer.shelf.rematch(match) } }
                 }
-                if (item.id > 0) look.whenReady { v -> gl.queueEvent { learn(spot?.let(renderer::spotFor)?.id, v) } }
+                if (item.id > 0) look.whenReady { v -> vision.teach(item.id, name, v) { match -> renderer.shelf.rematch(match) } }
             },
             onForget = ::forget,
             onSkip = if (spot == null || item.state == State.IGNORED) null else {
@@ -318,19 +306,13 @@ class CountActivity : VisionActivity() {
         if (spot != null) gl.queueEvent {
             val s = renderer.spotFor(spot) ?: return@queueEvent
             val p = s.photo; val guess = s.guess; val read = s.read
-            val size = listOfNotNull(
-                getString(R.string.size_now, sizeText(s.width to s.height)),
-                (s.name ?: guess)?.let { n -> sizes.of(n)?.let { getString(R.string.size_learned, n, sizeText(it)) } },
-            ).joinToString("\n")
-            runOnUiThread { p?.let(picker::setPhoto); picker.setHints(guess, read, size) }
+            runOnUiThread { p?.let(picker::setPhoto); picker.setHints(guess, read) }
         }
         vision.pick(item, names = { taught -> runOnUiThread { picker.addTaught(taught) } }) { v, similar ->
             // 認識が途切れている物は、今そこに写っている物と限らないので、今の見た目は使わない
             if (item.id > 0) runOnUiThread { if (v != null) { look.set(v); picker.setSimilar(similar) } }
         }
     }
-
-    private fun sizeText(s: Pair<Float, Float>) = String.format(Locale.JAPAN, "%.1f×%.1f", s.first * 100, s.second * 100)
 
     private companion object {
         /** AI に送る写真の長い辺 */

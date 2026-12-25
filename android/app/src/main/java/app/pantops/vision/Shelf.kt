@@ -63,8 +63,6 @@ class Shelf {
     val spots: Collection<Spot> get() = all.values
     fun spotOf(track: Int): Spot? = bound[track]?.let(all::get)
     fun spot(id: Int): Spot? = all[id]
-    /** その場所の物を、今追っている番号。写っていなければ null */
-    fun trackOf(spot: Int): Int? = bound.entries.firstOrNull { it.value == spot }?.key
 
     /** 今写っている物。いなくなった物の結び付きは外すが、数えた場所は残す */
     fun visible(tracks: Set<Int>) {
@@ -171,9 +169,6 @@ class Shelf {
     /** 品目ごとの個数。多い順 */
     fun totals(): List<Pair<String, Int>> = all.values.filter { !it.ignored }.mapNotNull { it.label }.groupingBy { it }.eachCount()
         .toList().sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
-
-    /** 名前の付いた物の、測った大きさ */
-    fun sizes(): Map<String, List<Pair<Float, Float>>> = all.values.filter { !it.ignored && it.name != null }.groupBy({ it.name!! }, { it.width to it.height })
 
     val unknown get() = all.values.count { !it.ignored && it.label == null }
 

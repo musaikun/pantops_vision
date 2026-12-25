@@ -8,8 +8,6 @@ import kotlin.math.sqrt
 /** 画像に対する割合（0〜1）で表した枠 */
 data class Box(val left: Float, val top: Float, val right: Float, val bottom: Float) {
     val area get() = max(0f, right - left) * max(0f, bottom - top)
-    /** 画面の端で切れていない */
-    val whole get() = left >= EDGE && top >= EDGE && right <= 1 - EDGE && bottom <= 1 - EDGE
 
     fun iou(o: Box): Float {
         val w = min(right, o.right) - max(left, o.left)
@@ -18,8 +16,6 @@ data class Box(val left: Float, val top: Float, val right: Float, val bottom: Fl
         val inter = w * h
         return inter / (area + o.area - inter)
     }
-
-    private companion object { const val EDGE = 0.01f }
 }
 
 data class Detection(val label: String, val score: Float, val box: Box)
