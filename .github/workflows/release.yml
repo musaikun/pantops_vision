@@ -37,7 +37,7 @@ jobs:
             mkdir -p ~/.android && printf %s "$KEY" | base64 -d > ~/.android/debug.keystore
             echo "ok=1" >> "$GITHUB_OUTPUT"
           fi
-      # テストと lint は一旦外している（V-003）。戻すときは testDebugUnitTest lintDebug を足す
+      # テストと lint は一旦外している（V-004）。戻すときは testDebugUnitTest lintDebug を足す
       - run: ./gradlew assembleDebug
       - name: Releases に出す
         if: steps.key.outputs.ok

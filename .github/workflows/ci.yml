@@ -1,4 +1,4 @@
-# 一旦止めている（V-003）。手で押したときだけ動く。戻すときは on に push: branches-ignore: [main] を足す
+# 一旦止めている（V-004）。手で押したときだけ動く。戻すときは on に push: branches-ignore: [main] を足す
 name: ci
 on:
   workflow_dispatch:
