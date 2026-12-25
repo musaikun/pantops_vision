@@ -65,6 +65,7 @@ class CountRenderer(
     @Volatile private var planned = 0   // 数え直す前に始めた計算を捨てるため
     private val planner = Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true } }
     @Volatile private var planning = false
+    private var plannedMs = 0L
     private val tracer = Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
     @Volatile private var tracing = false
     @Volatile private var traceBroken = false
@@ -101,7 +102,7 @@ class CountRenderer(
     fun startOver() { anchor?.detach(); clear() }
 
     /** AR を閉じる前に呼ぶ（基準は AR と一緒に消える）。描画が止まっている間だけ、画面のスレッドから呼べる */
-    fun clear() { anchor = null; shelf.clear(); things = emptyList(); surfaces = emptyList(); mappedMs = 0L; room.clear(); plan = EMPTY; planned++; path = emptyList(); floor = null; measured.clear(); lastPose = null }
+    fun clear() { anchor = null; shelf.clear(); things = emptyList(); surfaces = emptyList(); mappedMs = 0L; plannedMs = 0L; room.clear(); plan = EMPTY; planned++; path = emptyList(); floor = null; measured.clear(); lastPose = null }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -139,18 +140,26 @@ class CountRenderer(
     }
 
     private fun look(frame: ArFrame): Boolean {
-        val image = try {
-            frame.acquireCameraImage()
-        } catch (_: NotYetAvailableException) { return false
-        } catch (_: ResourceExhaustedException) { return false
-        } catch (_: DeadlineExceededException) { return false }
-        val f = image.use {
-            frame.transformCoordinates2d(Coordinates2d.VIEW_NORMALIZED, floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f), Coordinates2d.IMAGE_PIXELS, corners)
-            upright(read(it).also { img -> raw = img }, corners, pixels, LOOK_SHORT)
-        }
+        raw = null
+        // カメラの動きが AR で分かるコマは、認識に使うときだけ映像を変換する
+        val follows = lastPose != null && frame.camera.trackingState == TrackingState.TRACKING
+        if (follows && !vision().wantsImage()) { vision().onFrame(null, motion(frame.camera)); return true }
+        val f = upright(grab(frame) ?: return false, corners, pixels, LOOK_SHORT)
         pixels = f.px
         vision().onFrame(f, motion(frame.camera))
         return true
+    }
+
+    /** このコマの元の映像。[corners] も合わせる。取れなければ null */
+    private fun grab(frame: ArFrame): Yuv? {
+        raw?.let { return it }
+        val image = try {
+            frame.acquireCameraImage()
+        } catch (_: NotYetAvailableException) { return null
+        } catch (_: ResourceExhaustedException) { return null
+        } catch (_: DeadlineExceededException) { return null }
+        frame.transformCoordinates2d(Coordinates2d.VIEW_NORMALIZED, floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f), Coordinates2d.IMAGE_PIXELS, corners)
+        return image.use(::read).also { raw = it }
     }
 
     /** 前に認識へ渡したコマからの、カメラの動き */
@@ -229,7 +238,7 @@ class CountRenderer(
         distance += (depth - distance) * 0.2f
         val toShelf = a.pose.inverse()
         shelf.add(Sighting(item.id, vec(toShelf.transformPoint(center)), vec(toShelf.rotateVector(ray)), w, h, item.name, vision().lookOf(item.id)))
-        shelf.spotOf(item.id)?.let { photograph(it, b, level(vec(toShelf.rotateVector(ray)))) }
+        shelf.spotOf(item.id)?.let { photograph(frame, it, b, level(vec(toShelf.rotateVector(ray)))) }
     }
 
     /** ラベルの文字を読む。品目の一覧と照らして1つに決まれば、名前を推す */
@@ -265,10 +274,10 @@ class CountRenderer(
     }
 
     /** 前よりきれいに写っていたら、写真を入れ替える。重いので1コマに1つだけ */
-    private fun photograph(spot: Spot, box: Box, facing: Vec3) {
+    private fun photograph(frame: ArFrame, spot: Spot, box: Box, facing: Vec3) {
         val now = SystemClock.elapsedRealtime()
-        val img = raw
-        if (photographed || img == null || spot.ignored || now - spot.photoTriedMs < PHOTO_EVERY_MS) return
+        if (photographed || spot.ignored || now - spot.photoTriedMs < PHOTO_EVERY_MS) return
+        val img = grab(frame) ?: return
         photographed = true
         spot.photoTriedMs = now
         val f = upright(img, cornersOf(box, corners), ByteArray(0), PHOTO_SHORT)
@@ -351,8 +360,8 @@ class CountRenderer(
                     val out = toShelf.compose(p.centerPose); val xz = p.polygon
                     Surface(out.ty(), List(xz.remaining() / 2) { vec(out.transformPoint(floatArrayOf(xz.get(2 * it), 0f, xz.get(2 * it + 1)))) })
                 }.filter { it.edge.size >= 3 }
-            if (!planning) {
-                planning = true
+            if (!planning && t - plannedMs > PLAN_EVERY_MS) {
+                planning = true; plannedMs = t
                 val columns = room.columns(); val open = room.open(); val low = room.floor(); val n = planned
                 planner.execute {
                     val made = Plan(wallsOf(columns), open, low)
@@ -413,6 +422,8 @@ class CountRenderer(
         const val STEP = 0.15f
         const val MAX_STEPS = 2000
         const val MAP_EVERY_MS = 700L
+        /** 壁の計算。部屋が広がるほど重い */
+        const val PLAN_EVERY_MS = 3000L
         const val DEPTH_EVERY_MS = 150L
         /** 深度を使う距離。遠いほど粗くなる */
         const val FAR = 4.5f

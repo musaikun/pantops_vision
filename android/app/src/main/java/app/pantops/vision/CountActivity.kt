@@ -129,6 +129,7 @@ class CountActivity : VisionActivity() {
             s.lost -> getString(R.string.place_lost)
             !s.tracking -> reasonText(s.reason)
             sp == null || sp.detectMs == 0L -> getString(R.string.preparing)
+            vision.hot -> getString(R.string.hot)
             else -> null
         })
     }

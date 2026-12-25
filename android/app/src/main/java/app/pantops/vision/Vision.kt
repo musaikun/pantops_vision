@@ -30,6 +30,8 @@ class Vision(
     private val identities = Identities(library)
     private val tracker = Tracker()
     private val sweep = Sweep()
+    private val pace = Pace()
+    private val heat = Heat(context)
 
     /** 認識が終わった回数と、最後に見た範囲。[camera] のスレッドで読む */
     var rounds = 0
@@ -38,7 +40,7 @@ class Vision(
         private set
 
     private var lookBroken = false   // worker だけが触る
-    private var last: Frame? = null
+    private var picking: ((Frame) -> Unit)? = null   // 次のコマで取る見た目
     private var lastGray: Gray? = null
     private var busy = false
     private var sinceSent = ArrayList<Motion>()   // 認識に出したコマから今までの動き
@@ -47,22 +49,36 @@ class Vision(
     private var lookMs = 0L
     private var frameTimes = ArrayDeque<Long>()
 
-    /** [camera] から、毎コマ呼ぶ。[f] の中身は次に呼ばれるまで変えない。[motion] は直前のコマからの動き。分からなければ映像から読む */
-    fun onFrame(f: Frame, motion: Motion? = null) {
+    val hot get() = heat.level >= Heat.HOT
+    fun heatText() = heat.text()
+
+    /** このコマの映像が要るか。要らないコマでは映像を変換しない（変換は重い）。[camera] のスレッドで呼ぶ */
+    fun wantsImage() = picking != null || due(SystemClock.elapsedRealtime())
+
+    private fun due(now: Long) = !busy && pace.due(now, heat.level) && models.canFind
+
+    /**
+     * [camera] から、毎コマ呼ぶ。[f] の中身は次に呼ばれるまで変えない。[motion] は直前のコマからの動き。
+     * 分からなければ映像から読むので、[f] が要る。[motion] が分かり、[wantsImage] でなければ [f] は無くてよい
+     */
+    fun onFrame(f: Frame?, motion: Motion? = null) {
         if (closed) return
         val now = SystemClock.elapsedRealtime()
         frameTimes.addLast(now)
         while (now - frameTimes.first() > 1000) frameTimes.removeFirst()
-        val gray = if (motion == null) Gray.of(f) else null
-        (motion ?: lastGray?.let { old -> gray?.let { Flow.between(old, it) } })?.let { tracker.move(it); if (busy) sinceSent += it }
+        val gray = if (motion == null) f?.let(Gray::of) else null
+        (motion ?: lastGray?.let { old -> gray?.let { Flow.between(old, it) } })?.let { tracker.move(it); pace.moved(it, now); if (busy) sinceSent += it }
         lastGray = gray
-        last = f
         publish()
-        if (!busy && models.canFind) send(f, now)
+        if (f == null) return
+        picking?.let { picking = null; it(f) }
+        if (due(now)) send(f, now)
     }
 
     private fun send(f: Frame, now: Long) {
         busy = true
+        pace.started(now)
+        val done = rounds
         sinceSent = ArrayList()
         if (workBuffer.size != f.px.size) workBuffer = ByteArray(f.px.size)
         val copy = f.copyInto(workBuffer)
@@ -70,6 +86,7 @@ class Vision(
         val target = if (models.canTell) identities.next(tracker.shown, now) else null
         onWorker {
             val t0 = SystemClock.elapsedRealtime()
+            heat.read(t0, done)
             val found = Sweep.toScreen(detector.detect(if (view == Sweep.FULL) copy else copy.part(view)), view)
             val t1 = SystemClock.elapsedRealtime()
             onCamera {
@@ -78,6 +95,7 @@ class Vision(
                 roundView = view
                 // 認識している間にカメラが動いた分を足してから、追っている物と照らす
                 tracker.update(found.map { d -> d.copy(box = sinceSent.fold(d.box) { b, m -> m.move(b) }) }, t1, view)
+                pace.saw(tracker.shown, t1)
                 publish()
             }
             if (target != null) {
@@ -85,7 +103,7 @@ class Vision(
                 val t2 = SystemClock.elapsedRealtime()
                 if (look != null) onCamera { lookMs = t2 - t1; identities.saw(target.id, look, t2) }
             }
-            onCamera { busy = false }
+            onCamera { busy = false; pace.finished(SystemClock.elapsedRealtime()) }
         }
     }
 
@@ -106,15 +124,16 @@ class Vision(
         onItems(items, Speed(frameTimes.size, detectMs, lookMs, detector.how.label))
     }
 
-    /** 触れた瞬間の見た目を取っておく。名前を入れている間にカメラが動いてもよい */
+    /** 触れた直後のコマの見た目を取っておく。名前を入れている間にカメラが動いてもよい */
     fun pick(item: Shown, names: (List<String>) -> Unit, ready: (look: FloatArray?, similar: List<String>) -> Unit) = onCamera {
         names(library.names)
-        val f = last ?: return@onCamera
-        val box = tracker.shown.firstOrNull { it.id == item.id }?.box ?: item.box
-        val copy = f.copyInto(ByteArray(f.px.size)).part(box)
-        onWorker {
-            val look = look(copy)
-            onCamera { ready(look, look?.let(library::similar).orEmpty()) }
+        picking = { f ->
+            val box = tracker.shown.firstOrNull { it.id == item.id }?.box ?: item.box
+            val copy = f.copyInto(ByteArray(f.px.size)).part(box)
+            onWorker {
+                val look = look(copy)
+                onCamera { ready(look, look?.let(library::similar).orEmpty()) }
+            }
         }
     }
 

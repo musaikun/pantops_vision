@@ -108,6 +108,6 @@ class FlatActivity : VisionActivity() {
                 if (unknown > 0) listOf(getString(R.string.unknown, unknown)) else emptyList()
             ).joinToString("\n")
         this.speed = speed
-        tell(if (speed.detectMs == 0L) getString(R.string.preparing) else null)
+        tell(if (speed.detectMs == 0L) getString(R.string.preparing) else if (vision.hot) getString(R.string.hot) else null)
     }
 }

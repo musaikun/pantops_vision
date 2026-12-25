@@ -188,7 +188,7 @@ abstract class VisionActivity : ComponentActivity() {
             }
             val soc = if (Build.VERSION.SDK_INT >= 31) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}" else Build.HARDWARE
             val text = "v${BuildConfig.VERSION_NAME}\n${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} / $soc\n" +
-                "${speedText()}\n${Report.text()}\n---\n$log"
+                "${speedText()}\n${vision.heatText()}\n${Report.text()}\n---\n$log"
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 AlertDialog.Builder(this).setTitle(R.string.diagnosis).setMessage(text)

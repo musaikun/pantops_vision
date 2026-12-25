@@ -83,7 +83,7 @@ class Identities(private val library: ItemLibrary) {
     fun next(tracks: List<Track>, nowMs: Long): Track? {
         looks.keys.retainAll(tracks.mapTo(HashSet()) { it.id })
         if (library.isEmpty) return null
-        return tracks.filter { t -> looks[t.id].let { it == null || it.times < 3 || nowMs - it.lastMs > 2000 } }
+        return tracks.filter { t -> looks[t.id].let { it == null || it.times < 3 || nowMs - it.lastMs > AGAIN_MS } }
             .minWithOrNull(compareBy({ min(3, looks[it.id]?.times ?: 0) }, { looks[it.id]?.lastMs ?: 0 }))
     }
 
@@ -98,6 +98,11 @@ class Identities(private val library: ItemLibrary) {
     }
 
     fun rematch() = looks.values.forEach { it.name = library.match(it.mean) }
+
+    companion object {
+        /** 決まった物を見直す間隔。見分けは重いので、物が多いときに休みなく回らないようにする */
+        const val AGAIN_MS = 10_000L
+    }
 }
 
 fun unit(v: FloatArray): FloatArray {
