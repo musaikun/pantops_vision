@@ -129,6 +129,9 @@ class Vision(
         after(library::match)
     }
 
+    /** 覚えた品目の名前。[ready] は [camera] のスレッドで呼ぶ */
+    fun taught(ready: (List<String>) -> Unit) = onCamera { ready(library.names) }
+
     fun forget(name: String) = onCamera { library.forget(name); identities.rematch() }
 
     fun close() {

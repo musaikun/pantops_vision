@@ -150,6 +150,13 @@ class CountActivity : VisionActivity() {
             .setNegativeButton(R.string.start_over) { _, _ -> askStartOver() }.show()
     }
 
+    override fun namesInUse() = last?.totals.orEmpty().map { it.first }
+
+    override fun forget(name: String) {
+        super.forget(name)
+        gl.queueEvent { renderer.shelf.forget(name) }
+    }
+
     private fun askStartOver() = confirmClear { gl.queueEvent { renderer.startOver(); runOnUiThread { map.clear() } } }
 
     private fun openMeasure() = confirmClear {
@@ -187,7 +194,7 @@ class CountActivity : VisionActivity() {
                 }
                 if (item.id > 0) look.whenReady { v -> vision.teach(item.id, name, v) { match -> renderer.shelf.rematch(match) } }
             },
-            onForget = { name -> vision.forget(name); gl.queueEvent { renderer.shelf.forget(name) } },
+            onForget = ::forget,
             onSkip = if (spot == null || item.state == State.IGNORED) null else {
                 { gl.queueEvent { renderer.spotFor(spot)?.ignored = true } }
             },

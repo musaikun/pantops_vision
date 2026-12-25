@@ -127,7 +127,7 @@ abstract class VisionActivity : ComponentActivity() {
     }
 
     private fun showMenu() {
-        val all = menu() + listOf<Pair<Int, () -> Unit>>(R.string.items to ::askCatalog, R.string.diagnosis to ::showDiagnosis)
+        val all = menu() + listOf<Pair<Int, () -> Unit>>(R.string.registered to ::showRegistered, R.string.items to ::askCatalog, R.string.diagnosis to ::showDiagnosis)
         AlertDialog.Builder(this).setItems(all.map { getString(it.first) }.toTypedArray()) { _, i -> all[i].second() }.show()
     }
 
@@ -241,6 +241,38 @@ abstract class VisionActivity : ComponentActivity() {
     private fun showNeedsCamera() {
         status.setText(R.string.needs_camera)
         allow.visibility = View.VISIBLE
+    }
+
+    /** 数えた物に付いている名前。覚えた品目と一緒に消せるようにする */
+    protected open fun namesInUse(): List<String> = emptyList()
+    protected open fun forget(name: String) { vision.forget(name) }
+
+    /** 登録した品目を選んで消す。数えた物は残り、名前だけが外れる */
+    private fun showRegistered() = vision.taught { taught ->
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            val names = (taught + namesInUse()).distinct().sorted()
+            val on = BooleanArray(names.size)
+            val dialog = AlertDialog.Builder(this).setNegativeButton(R.string.close, null)
+            if (catalog.names.isNotEmpty()) dialog.setNeutralButton(R.string.clear_items) { _, _ -> askClearCatalog() }
+            if (names.isEmpty()) { dialog.setMessage(R.string.nothing_registered).show(); return@runOnUiThread }
+            val shown = dialog.setTitle(R.string.choose_to_delete)
+                .setMultiChoiceItems(names.toTypedArray(), on) { d, i, checked ->
+                    on[i] = checked
+                    (d as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = on.any { it }
+                }
+                .setPositiveButton(R.string.delete) { _, _ -> names.filterIndexed { i, _ -> on[i] }.forEach(::forget) }
+                .show()
+            shown.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+        }
+    }
+
+    private fun askClearCatalog() {
+        AlertDialog.Builder(this).setMessage(getString(R.string.clear_items_ask, catalog.names.size))
+            .setPositiveButton(R.string.delete) { _, _ ->
+                try { catalog.replace(emptyList()) } catch (e: Exception) { Toast.makeText(this, e.message, Toast.LENGTH_LONG).show() }
+            }
+            .setNegativeButton(R.string.cancel, null).show()
     }
 
     /** 品目の一覧を読み込む。pantops の棚卸CSVか、コピーした一覧 */

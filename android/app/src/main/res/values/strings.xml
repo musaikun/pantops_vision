@@ -45,6 +45,12 @@
     <string name="similar_item">近い: %1$s</string>
     <string name="new_item">「%1$s」を新しく使う</string>
     <string name="items">品目の一覧を読み込む</string>
+    <string name="registered">登録した品目を消す</string>
+    <string name="choose_to_delete">消す品目を選ぶ</string>
+    <string name="nothing_registered">登録した品目はまだありません</string>
+    <string name="delete">消す</string>
+    <string name="clear_items">読み込んだ一覧を消す</string>
+    <string name="clear_items_ask">読み込んだ品目の一覧 %1$d件を消します。覚えた見た目は残ります</string>
     <string name="load_items">一覧を読み込む</string>
     <string name="no_items">品目の一覧はまだありません</string>
     <string name="items_loaded">品目の一覧 %1$d件</string>

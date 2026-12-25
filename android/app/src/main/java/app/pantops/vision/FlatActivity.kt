@@ -89,7 +89,7 @@ class FlatActivity : VisionActivity() {
         val picker = ItemPicker(this, item.name, catalog.names)
         picker.show(
             onPick = { name -> look.whenReady { vision.teach(item.id, name, it) } },
-            onForget = vision::forget, onLoad = ::askCatalog, onClosed = { asking = false },
+            onForget = ::forget, onLoad = ::askCatalog, onClosed = { asking = false },
         )
         vision.pick(item, names = { taught -> runOnUiThread { picker.addTaught(taught) } }) { v, similar ->
             runOnUiThread {
