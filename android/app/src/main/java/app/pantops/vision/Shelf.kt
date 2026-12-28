@@ -20,6 +20,8 @@ class Photo(val jpeg: ByteArray, val thumb: Bitmap, val width: Int, val height: 
     @Volatile var outline: FloatArray? = null
     @Volatile var cut: Bitmap? = null
     var traced = false
+    /** 輪郭を取った写真の良さ */
+    var tracedQuality = 0f
     /** 写っている形（横÷縦） */
     val aspect get() = (box.right - box.left) * width / ((box.bottom - box.top) * height)
 }
@@ -67,6 +69,8 @@ class Shelf {
     private val bound = HashMap<Int, Int>()        // 追っている物 → 場所
     private val pending = HashMap<Int, Pending>()
     private var nextId = 1
+    /** 画面の中にはっきり入っているはずなのに、今は見つかっていない物 */
+    var missing: Set<Int> = emptySet()
 
     val spots: Collection<Spot> get() = all.values
     fun spotOf(track: Int): Spot? = bound[track]?.let(all::get)
@@ -87,7 +91,7 @@ class Shelf {
             p.seen += s
             if (p.seen.size < SAMPLES) return
             bound.remove(s.track)
-            settle(s.track, p.seen)
+            settle(s.track, p.seen, own)
             return
         }
         val p = pending.getOrPut(s.track) { Pending() }
@@ -96,7 +100,7 @@ class Shelf {
     }
 
     /** 何回か測った真ん中の値で場所を決める。1回だけ外れた値に引かれない */
-    private fun settle(track: Int, seen: List<Sighting>) {
+    private fun settle(track: Int, seen: List<Sighting>, left: Spot? = null) {
         val (center, spread) = Experiment.combine(seen.map { it.at })
         val last = seen.last()
         // 測った位置がばらばらなら、まだ決めない
@@ -108,6 +112,16 @@ class Shelf {
         if (free != null) { bound[track] = free.id; refresh(free, s); return }
         // 1つの物に枠が2つ付いた。もう数えてあるので足さない
         if (all.values.any { it.id in taken && it.at.distanceTo(s.at) < reach(it, s) }) return
+        // 空間の位置がずれると、同じ物が隣に見つかり、元の場所では見つからなくなる。新しく足さずに、場所を移す
+        val moved = all.values.filter { it !== left && it.id in missing && it.id !in taken && shifted(it, s) }.minByOrNull { it.at.distanceTo(s.at) }
+        if (moved != null) {
+            moved.at = s.at
+            moved.times = min(moved.times, SAMPLES)
+            missing = missing - moved.id
+            bound[track] = moved.id
+            refresh(moved, s)
+            return
+        }
         val spot = Spot(nextId++, s.at, s.width, s.height)
         spot.facing = level(s.ray)
         all[spot.id] = spot
@@ -139,6 +153,10 @@ class Shelf {
         val r = reach(spot, s)
         return side < r && kotlin.math.abs(along) < max(2 * r, 0.08f)
     }
+
+    /** 形がほぼ同じで、物2つ分より近い */
+    private fun shifted(spot: Spot, s: Sighting) = spot.width / s.width in 0.6f..1.6f && spot.height / s.height in 0.6f..1.6f &&
+        spot.at.distanceTo(s.at) < (2 * max(spot.size, s.size)).coerceIn(0.08f, 0.4f)
 
     private fun reach(spot: Spot, s: Sighting) = max(spot.size, s.size).let { big ->
         // 大きな箱は測るたびに真ん中がずれる。大きさがまるで違うときは、箱の前の小物かもしれないので広げない
@@ -210,7 +228,7 @@ class Shelf {
         if (p != null && p.quality > (to.photo?.quality ?: 0f)) to.photo = p
     }
 
-    fun clear() { all.clear(); bound.clear(); pending.clear() }
+    fun clear() { missing = emptySet(); all.clear(); bound.clear(); pending.clear() }
 
     fun choose(spot: Spot, name: String) {
         // 推した名前を認めたら、同じ名前と推したほかの物にも付ける

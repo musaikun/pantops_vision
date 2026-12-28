@@ -18,7 +18,8 @@ data class Box(val left: Float, val top: Float, val right: Float, val bottom: Fl
     }
 }
 
-data class Detection(val label: String, val score: Float, val box: Box)
+/** [depth] は物までの奥行き（m）。分からなければ null */
+data class Detection(val label: String, val score: Float, val box: Box, val depth: Float? = null)
 
 /**
  * D-FINE-S（Objects365 の365種類で学習済み）の入出力の形と、数字の並びから枠への変換（端末に依らない計算だけ）。

@@ -13,6 +13,8 @@ class Reader {
     private var client: TextRecognizer? = null
 
     fun read(photo: Bitmap): String {
+        // これより小さい写真を渡すと例外になる。どのみち文字は読めない
+        if (minOf(photo.width, photo.height) < 32) return ""
         val c = client ?: TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build()).also { client = it }
         return Tasks.await(c.process(InputImage.fromBitmap(photo, 0)), 15, TimeUnit.SECONDS).text.trim()
     }

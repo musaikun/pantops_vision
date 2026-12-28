@@ -43,6 +43,8 @@ class Vision(
     private var picking: ((Frame) -> Unit)? = null   // 次のコマで取る見た目
     private var lastGray: Gray? = null
     private var busy = false
+    private var toNow: (() -> Motion?)? = null    // 認識に出したコマから今までの動きを、一度に計算する方法
+    private var depthOf: ((Box) -> Float?)? = null   // 認識に出したコマでの、枠の中の物までの奥行き
     private var sinceSent = ArrayList<Motion>()   // 認識に出したコマから今までの動き
     private var workBuffer = ByteArray(0)
     private var detectMs = 0L
@@ -65,7 +67,7 @@ class Vision(
      * 分からなければ映像から読むので、[f] が要る。[motion] が分かり、[wantsImage] でなければ [f] は無くてよい。
      * [later] は、認識のスレッドで映像を変換する方法を返す。使うときだけ呼ぶ
      */
-    fun onFrame(f: Frame?, motion: Motion? = null, later: (() -> () -> Frame)? = null) {
+    fun onFrame(f: Frame?, motion: Motion? = null, later: (() -> Later)? = null) {
         if (closed) return
         val now = SystemClock.elapsedRealtime()
         frameTimes.addLast(now)
@@ -75,7 +77,7 @@ class Vision(
         lastGray = gray
         publish()
         if (f == null) {
-            if (later != null && due(now)) later().let { make -> send(now) { make() } }
+            if (later != null && due(now)) later().let { send(now, it.toNow, it.depthOf, it.frame) }
             return
         }
         picking?.let { picking = null; it(f) }
@@ -86,11 +88,15 @@ class Vision(
         }
     }
 
-    private fun send(now: Long, frame: () -> Frame) {
+    /** 後で変換する映像。[toNow] は、そのコマから今までの動き。[depthOf] は、そのコマでの枠の中の物までの奥行き */
+    class Later(val toNow: () -> Motion?, val depthOf: (Box) -> Float?, val frame: () -> Frame)
+
+    private fun send(now: Long, toNow: (() -> Motion?)? = null, depthOf: ((Box) -> Float?)? = null, frame: () -> Frame) {
         busy = true
         pace.started(now)
         val done = rounds
         sinceSent = ArrayList()
+        this.toNow = toNow; this.depthOf = depthOf
         val targets = if (models.canTell) identities.nextFew(tracker.shown, now, LOOKS) else emptyList()
         onWorker {
             val copy = frame()
@@ -104,7 +110,12 @@ class Vision(
                 rounds++
                 roundView = view
                 // 認識している間にカメラが動いた分を足してから、追っている物と照らす
-                tracker.update(found.map { d -> d.copy(box = sinceSent.fold(d.box) { b, m -> m.move(b) }) }, t1, view)
+                val whole = this.toNow?.invoke()
+                tracker.update(found.map { d ->
+                    val depth = this.depthOf?.invoke(d.box)
+                    val (box, far) = if (whole != null) whole.carry(d.box, depth) else sinceSent.fold(d.box to depth) { (b, z), m -> m.carry(b, z) }
+                    d.copy(box = box, depth = far)
+                }, t1, view)
                 pace.saw(tracker.shown, t1, models.canTell && !lookBroken && identities.waiting(tracker.shown))
                 publish()
             }
@@ -132,7 +143,7 @@ class Vision(
 
     private fun publish() {
         val items = tracker.shown.map { t -> Shown(t.id, identities.nameOf(t.id), t.box, found = if (t.missed == 0) t.hits else 0) }
-        onItems(items, Speed(frameTimes.size, detectMs, lookMs, detector.how.label))
+        onItems(items, Speed(frameTimes.size, detectMs, lookMs, detector.how.label + detector.split))
     }
 
     /** 触れた直後のコマの見た目を取っておく。名前を入れている間にカメラが動いてもよい */

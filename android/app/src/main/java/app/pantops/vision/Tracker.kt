@@ -8,6 +8,8 @@ data class Track(
     val id: Int, val label: String, val box: Box, val hits: Int, val lastSeenMs: Long, val shown: Boolean, val missed: Int = 0,
     /** 最後に見つけたのが、画面の一部を拡大した時か */
     val zoomed: Boolean = false,
+    /** 物までの奥行き（m）。分からなければ null */
+    val depth: Float? = null,
 )
 
 /**
@@ -22,7 +24,7 @@ class Tracker {
 
     /** 認識を待たずに、カメラの動きに合わせて枠をずらす。画面から出た物は忘れる */
     fun move(motion: Motion) {
-        tracks = tracks.map { it.copy(box = motion.move(it.box)) }
+        tracks = tracks.map { val (box, depth) = motion.carry(it.box, it.depth); it.copy(box = box, depth = depth) }
             .filter { (it.box.left + it.box.right) / 2 in 0f..1f && (it.box.top + it.box.bottom) / 2 in 0f..1f }
     }
 
@@ -48,7 +50,7 @@ class Tracker {
             val old = tracks[p.track]; val det = detections[p.det]
             val hits = old.hits + 1
             next += old.copy(
-                box = blend(old.box, det.box), hits = hits, lastSeenMs = nowMs, missed = 0, zoomed = zoomed,
+                box = blend(old.box, det.box), hits = hits, lastSeenMs = nowMs, missed = 0, zoomed = zoomed, depth = det.depth ?: old.depth,
                 shown = old.shown || det.score >= SURE || (hits >= 2 && det.score >= LIKELY),
             )
         }
@@ -67,7 +69,7 @@ class Tracker {
                 val inner = if (zoomed) emptyList() else next.filter { it.zoomed && nested(it.box, det.box) }
                 if (part || inner.size > 1) return@forEachIndexed
                 next -= inner.toSet()
-                next += Track(inner.firstOrNull()?.id ?: nextId++, det.label, det.box, 1, nowMs, det.score >= SURE || inner.any { it.shown }, zoomed = zoomed)
+                next += Track(inner.firstOrNull()?.id ?: nextId++, det.label, det.box, 1, nowMs, det.score >= SURE || inner.any { it.shown }, zoomed = zoomed, depth = det.depth)
             }
         }
         // 全体と拡大で別々に見つけた同じ物や、動いて重なった枠は、先に見つけた方だけを残す

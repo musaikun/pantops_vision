@@ -16,7 +16,7 @@ import kotlin.math.max
 /** 今の映像。まだ来ていなければ null */
 fun cameraImage(frame: ArFrame): Image? = ifReady { frame.acquireCameraImage() }
 
-private fun ifReady(get: () -> Image): Image? = try {
+fun ifReady(get: () -> Image): Image? = try {
     get()
 } catch (_: NotYetAvailableException) { null
 } catch (_: ResourceExhaustedException) { null

@@ -102,9 +102,13 @@ abstract class OnDevice<T : AutoCloseable>(private val name: String, memo: Memo)
 class Detector(private val models: Models, memo: Memo) : OnDevice<Detector.Engine>("認識", memo) {
     private val input = FloatArray(3 * DFine.SIZE * DFine.SIZE)
 
+    /** 前半と後半にかかった時間 */
+    @Volatile var split = ""
+        private set
+
     fun detect(frame: Frame): List<Detection> {
         DFine.toInput(frame, input)
-        val out = compute { it.run(input) }
+        val out = compute { e -> e.run(input).also { split = "（前半${e.firstMs}+後半${e.secondMs}）" } }
         val n = DFine.QUERIES * 4
         return DFine.decode(out.copyOfRange(0, n), out.copyOfRange(n, out.size))
     }
@@ -129,12 +133,20 @@ class Detector(private val models: Models, memo: Memo) : OnDevice<Detector.Engin
         }
         var maps = emptyList<FloatArray>()
             private set
+        var firstMs = 0L
+            private set
+        var secondMs = 0L
+            private set
 
         /** 枠の後ろに、種類ごとの点数をつなげて返す */
         fun run(input: FloatArray): FloatArray {
+            val t0 = SystemClock.elapsedRealtime()
             maps = first.run(input)
+            val t1 = SystemClock.elapsedRealtime()
+            firstMs = t1 - t0
             // 大きさで、どの入力に入れるかを決める
             val b = second.run(*DFine.MAPS.map { maps.sized(it) }.toTypedArray())
+            secondMs = SystemClock.elapsedRealtime() - t1
             return b.sized(DFine.QUERIES * 4) + b.sized(DFine.QUERIES * DFine.CLASSES)
         }
 

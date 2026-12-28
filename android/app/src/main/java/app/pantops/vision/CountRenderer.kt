@@ -62,6 +62,7 @@ class CountRenderer(
     private var hasDepth: Boolean? = null
     private val tracer = Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
     @Volatile private var tracing = false
+    private var tracedMs = 0L
     @Volatile private var traceBroken = false
     private val reader = Reader()
     private var readBroken = false   // tracer だけが触る
@@ -148,7 +149,8 @@ class CountRenderer(
             var used = false
             v.onFrame(null, motion(camera)) {
                 used = true
-                { try { upright(shot.yuv, shot.corners, later, LOOK_SHORT).also { later = it.px } } finally { shot.done() } }
+                val sent = lastPose
+                Vision.Later({ sent?.let { from -> lastPose?.let { motion(camera, from, it) } } }, depths(frame)) { try { upright(shot.yuv, shot.corners, later, LOOK_SHORT).also { later = it.px } } finally { shot.done() } }
             }
             if (!used) shot.done()
             return true
@@ -174,6 +176,16 @@ class CountRenderer(
         val old = lastPose
         lastPose = now
         if (now == null || old == null) return null
+        return motion(camera, old, now)
+    }
+
+    /** このコマの、枠の真ん中あたりにある物までの奥行き */
+    private fun depths(frame: ArFrame): (Box) -> Float? {
+        if (hasDepth != true) return { null }
+        return DepthGrid.of(frame) ?: { null }
+    }
+
+    private fun motion(camera: Camera, old: Pose, now: Pose): Motion {
         val turn = FloatArray(16); val proj = FloatArray(16)
         now.inverse().compose(old).toMatrix(turn, 0)
         camera.getProjectionMatrix(proj, 0, 0.05f, 20f)
@@ -200,6 +212,7 @@ class CountRenderer(
         trace(now)
         val a = anchor
         val placed = if (tracking && a?.trackingState == TrackingState.TRACKING) remembered(camera, a, now) else emptyList()
+        shelf.missing = placed.filter { val b = it.box; b.left > 0.05f && b.top > 0.05f && b.right < 0.95f && b.bottom < 0.95f }.mapTo(HashSet()) { -it.id }
         if (tracking) check(frame, camera, placed, now)
         onState(CountState(single(now).map(::label) + placed, shelf.totals(), shelf.unknown, tracking,
             camera.trackingFailureReason, a?.trackingState == TrackingState.STOPPED, if (withMap && tracking && a?.trackingState == TrackingState.TRACKING) map(s, frame, camera, a, now) else null))
@@ -323,7 +336,11 @@ class CountRenderer(
 
     /** 裏で作った写真を受け取る */
     private fun collect() {
-        while (true) { val (spot, p) = photos.poll() ?: return; val old = spot.photo?.takeIf { alike(it.aspect, p.aspect) }; spot.photo = p.apply { outline = old?.outline; cut = old?.cut } }
+        while (true) { val (spot, p) = photos.poll() ?: return; val old = spot.photo?.takeIf { alike(it.aspect, p.aspect) }; spot.photo = p.apply {
+            outline = old?.outline; cut = old?.cut; tracedQuality = old?.tracedQuality ?: 0f
+            // 輪郭と文字は重い。ずっときれいに写った時だけやり直す
+            traced = outline != null && quality < tracedQuality * 1.6f
+        } }
     }
 
     /** 形（横÷縦）がほぼ同じか */
@@ -332,9 +349,13 @@ class CountRenderer(
     /** 残した写真から、1つずつ輪郭を取り、文字を読む。今写っている物を先に */
     private fun trace(now: List<Shown>) {
         if (tracing || !canTrace()) return
+        val t = SystemClock.elapsedRealtime()
+        if (vision().hot && t - tracedMs < HOT_TRACE_MS) return
         val spot = (now.asSequence().mapNotNull { shelf.spotOf(it.id) } + shelf.spots.asSequence()).firstOrNull { it.photo?.traced == false && !it.ignored } ?: return
         val photo = spot.photo!!
         photo.traced = true
+        photo.tracedQuality = photo.quality
+        tracedMs = t
         tracing = true
         tracer.execute {
             try {
@@ -426,6 +447,8 @@ class CountRenderer(
         /** 写真に入れる、枠のまわり。狭いと、枠が少しずれただけで輪郭が切れる（docs/design.md） */
         const val ROOM = 0.2f
         const val PHOTO_EVERY_MS = 400L
+        /** 熱いときに、輪郭を取る間隔 */
+        const val HOT_TRACE_MS = 2000L
         /** これよりがたついた輪郭は、手前の物に切られたか、隣の物と混ざっている。使わずに四角で囲む（docs/design.md） */
         const val RAGGED = 1.3f
         const val THUMB = 160f
