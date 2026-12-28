@@ -53,6 +53,8 @@ class CountActivity : VisionActivity() {
         super.onCreate(savedInstanceState)
         map = findViewById(R.id.map)
         map.inStock = catalog::covers
+        map.onCloud = { renderer.cloudView = it }
+        map.onBig = { overlay.visibility = if (it) View.INVISIBLE else View.VISIBLE }
         counts.setOnClickListener { showTotal() }
         // 戻る操作で画面を捨てると、数えた物が消える。後ろへ回すだけにする
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {

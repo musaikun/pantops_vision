@@ -75,8 +75,8 @@ class ScenePainter {
     private var depths = FloatArray(0)
     private val out = FloatArray(3)
 
-    /** [pixels] は [w]×[h]。[scale] は模型の画面の ±1 にあたる画素の数。[phone] より見る人の側にある物は、中が見えるように間引く */
-    fun paint(s: Scenery, view: Orbit, phone: Vec3, w: Int, h: Int, scale: Float, pixels: IntArray) {
+    /** [pixels] は [w]×[h]。[scale] は模型の画面の ±1 にあたる画素の数。[phone] より見る人の側にある物は、中が見えるように間引く。[sight] で見ている所には色を付ける */
+    fun paint(s: Scenery, view: Orbit, phone: Vec3, w: Int, h: Int, scale: Float, pixels: IntArray, sight: Sight? = null) {
         if (depths.size != w * h) depths = FloatArray(w * h)
         Arrays.fill(depths, Float.MAX_VALUE)
         Arrays.fill(pixels, 0)
@@ -91,10 +91,11 @@ class ScenePainter {
             val left = max(0, floor(cx - half).toInt()); val right = minOf(w - 1, (cx + half).toInt())
             val top = max(0, floor(cy - half).toInt()); val bottom = minOf(h - 1, (cy + half).toInt())
             val sparse = (x - phone.x) * near.x + (z - phone.z) * near.z > 0.3f
+            val color = if (sight?.sees(x, y, z) == true) Sight.lit(s.colors[i]) else s.colors[i]
             for (v in top..bottom) for (u in left..right) {
                 if (sparse && (u % 2 != 0 || v % 2 != 0)) continue
                 val o = v * w + u
-                if (depth < depths[o]) { depths[o] = depth; pixels[o] = s.colors[i] }
+                if (depth < depths[o]) { depths[o] = depth; pixels[o] = color }
             }
         }
     }

@@ -9,11 +9,11 @@ import kotlin.math.sin
 /**
  * 裏側の地図。位置は数え始めの基準から見たもの（m）。測れたものだけを入れる。
  * [surfaces] は ARCore が見つけた水平な面（机・台・棚板など）、[floor] は床の高さ（見つかるまで null）、
- * [walls] と [open] は深度から起こした縦の面と床の広さ、[scenery] は色の付いた周りの風景、[seen] は今写っている物、[path] は歩いた跡
+ * [walls] と [open] は深度から起こした縦の面と床の広さ、[scenery] は色の付いた周りの風景、[sight] は今見ている範囲、[seen] は今写っている物、[path] は歩いた跡
  */
 class MapState(
     val things: List<Thing>, val surfaces: List<Surface>, val walls: List<Wall>, val open: List<FloorRun>, val floor: Float?, val seen: Set<Int>, val path: List<Vec3>, val eye: Vec3, val forward: Vec3,
-    val scenery: Scenery = Scenery.EMPTY,
+    val scenery: Scenery = Scenery.EMPTY, val sight: Sight? = null,
 )
 
 /** 水平な面。[edge] はふちの点を順に並べたもの */
@@ -31,6 +31,8 @@ data class Thing(
 class Orbit(pivot: Vec3, yaw: Float, pitch: Float, distance: Float) {
     private val s = sin(yaw); private val c = cos(yaw); private val sp = sin(pitch); private val cp = cos(pitch)
     val forward = Vec3(s * cp, -sp, -c * cp)
+    val right = Vec3(c, 0f, s)
+    val up = Vec3(s * sp, cp, -c * sp)
     val eye = Vec3(pivot.x - forward.x * distance, pivot.y - forward.y * distance, pivot.z - forward.z * distance)
 
     /** 画面の中の位置（真ん中が 0、短い辺の端が ±1、y は下が正）と奥行きを [out] に入れる。後ろなら false */

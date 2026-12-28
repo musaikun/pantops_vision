@@ -29,6 +29,10 @@ import kotlin.math.sin
 class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     private var state: MapState? = null
     var inStock: (String?) -> Boolean = { false }
+    /** 画面いっぱいに開いたか、戻ったか */
+    var onBig: (Boolean) -> Unit = {}
+    /** 風景を後ろのカメラの画面に描いてもらう。null なら描かない */
+    var onCloud: (CloudView?) -> Unit = {}
     private val painter = ScenePainter()
     private var dots = IntArray(0)
     private var backdrop: Bitmap? = null
@@ -71,7 +75,7 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         }
     })
 
-    init { clipToOutline = true }
+    init { clipToOutline = true; background?.mutate() }
 
     fun show(s: MapState) {
         state = s
@@ -99,7 +103,11 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         } else {
             small = null; turn = 0f; tilt = TILT; zoom = 1f
             layoutParams = was
+            onCloud(null)
         }
+        // 風景は後ろの画面に描くので、透かしておく
+        background?.alpha = if (was == null) 0 else 255
+        onBig(was == null)
         return true
     }
 
@@ -129,12 +137,13 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(BACK)
-        val s = state ?: return
-        val at = pivot ?: return
-        val big = small != null
+        val s = state; val at = pivot; val big = small != null
+        val soft = big && s != null && at != null && s.scenery.size > 0
+        if (!soft) { canvas.drawColor(BACK); onCloud(null) }
+        if (s == null || at == null) return
         view = Orbit(at, (heading ?: 0f) + turn, tilt, radius * 2.7f / zoom)
         scale = min(width, height) / 2f
+        if (soft) { onCloud(CloudView(s.scenery, s.sight, view, s.eye)); onScenery(canvas, s); finish(canvas, s, big); return }
         s.floor?.let { ground(canvas, s, it) }
         if (s.scenery.size > 0) { inScenery(canvas, s); finish(canvas, s, big); return }
         trail(canvas, s)
@@ -157,10 +166,14 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     private fun inScenery(canvas: Canvas, s: MapState) {
         val w = (width / DOT).coerceAtLeast(1); val h = (height / DOT).coerceAtLeast(1)
         val b = backdrop?.takeIf { it.width == w && it.height == h } ?: createBitmap(w, h).also { backdrop = it; dots = IntArray(w * h) }
-        painter.paint(s.scenery, view, s.eye, w, h, scale / DOT, dots)
+        painter.paint(s.scenery, view, s.eye, w, h, scale / DOT, dots, s.sight)
         b.setPixels(dots, 0, w, 0, 0, w, h)
         whole.set(0f, 0f, width.toFloat(), height.toFloat())
         canvas.drawBitmap(b, null, whole, coarse)
+        onScenery(canvas, s)
+    }
+
+    private fun onScenery(canvas: Canvas, s: MapState) {
         trail(canvas, s)
         s.things.sortedByDescending { far(it.at) }.forEach { box(canvas, it) }
     }
