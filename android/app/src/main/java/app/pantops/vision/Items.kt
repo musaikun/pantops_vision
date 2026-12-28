@@ -87,6 +87,16 @@ class Identities(private val library: ItemLibrary) {
             .minWithOrNull(compareBy({ min(3, looks[it.id]?.times ?: 0) }, { looks[it.id]?.lastMs ?: 0 }))
     }
 
+    /** 今すぐ見る物。まだ決まっていない物があれば、[most] 個まで続けて見る */
+    fun nextFew(tracks: List<Track>, nowMs: Long, most: Int): List<Track> {
+        val first = next(tracks, nowMs) ?: return emptyList()
+        return listOf(first) + tracks.filter { it.id != first.id && undecided(it) }.sortedBy { looks[it.id]?.times ?: 0 }.take(most - 1)
+    }
+
+    fun waiting(tracks: List<Track>) = !library.isEmpty && tracks.any(::undecided)
+
+    private fun undecided(t: Track) = looks[t.id].let { it == null || it.times < 3 }
+
     fun saw(id: Int, look: FloatArray, nowMs: Long) {
         val l = looks[id]
         if (l == null) looks[id] = Look(look, 1, nowMs, library.match(look))

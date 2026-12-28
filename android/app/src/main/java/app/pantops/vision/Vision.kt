@@ -39,7 +39,7 @@ class Vision(
     var roundView = Sweep.FULL
         private set
 
-    private var lookBroken = false   // worker だけが触る
+    @Volatile private var lookBroken = false
     private var picking: ((Frame) -> Unit)? = null   // 次のコマで取る見た目
     private var lastGray: Gray? = null
     private var busy = false
@@ -83,7 +83,7 @@ class Vision(
         if (workBuffer.size != f.px.size) workBuffer = ByteArray(f.px.size)
         val copy = f.copyInto(workBuffer)
         val view = sweep.next(f.width, f.height)
-        val target = if (models.canTell) identities.next(tracker.shown, now) else null
+        val targets = if (models.canTell) identities.nextFew(tracker.shown, now, LOOKS) else emptyList()
         onWorker {
             val t0 = SystemClock.elapsedRealtime()
             heat.read(t0, done)
@@ -95,13 +95,14 @@ class Vision(
                 roundView = view
                 // 認識している間にカメラが動いた分を足してから、追っている物と照らす
                 tracker.update(found.map { d -> d.copy(box = sinceSent.fold(d.box) { b, m -> m.move(b) }) }, t1, view)
-                pace.saw(tracker.shown, t1)
+                pace.saw(tracker.shown, t1, models.canTell && !lookBroken && identities.waiting(tracker.shown))
                 publish()
             }
-            if (target != null) {
+            for (target in targets) {
+                val from = SystemClock.elapsedRealtime()
                 val look = look(copy.part(target.box))
-                val t2 = SystemClock.elapsedRealtime()
-                if (look != null) onCamera { lookMs = t2 - t1; identities.saw(target.id, look, t2) }
+                val to = SystemClock.elapsedRealtime()
+                if (look != null) onCamera { lookMs = to - from; identities.saw(target.id, look, to) }
             }
             onCamera { busy = false; pace.finished(SystemClock.elapsedRealtime()) }
         }
@@ -177,5 +178,10 @@ class Vision(
         } catch (e: java.util.concurrent.RejectedExecutionException) {
             // 画面を閉じた後
         }
+    }
+
+    private companion object {
+        /** 1回の認識で、名前を決める物の数 */
+        const val LOOKS = 2
     }
 }

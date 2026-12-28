@@ -55,6 +55,10 @@ class CountRenderer(
     val shelf = Shelf()
     /** 裏側の地図も渡すか */
     @Volatile var withMap = true
+    /** 模型を大きく開いている間は、映像の代わりに風景を描く */
+    @Volatile var cloudView: CloudView? = null
+    private var cloud: Cloud? = null
+    private var sight: Sight? = null
     private var things = emptyList<Thing>()
     private var surfaces = emptyList<Surface>()
     private var mappedMs = 0L
@@ -105,11 +109,12 @@ class CountRenderer(
     fun startOver() { anchor?.detach(); clear() }
 
     /** AR を閉じる前に呼ぶ（基準は AR と一緒に消える）。描画が止まっている間だけ、画面のスレッドから呼べる */
-    fun clear() { anchor = null; shelf.clear(); things = emptyList(); surfaces = emptyList(); mappedMs = 0L; plannedMs = 0L; room.clear(); scene.clear(); scenery = Scenery.EMPTY; plan = EMPTY; planned++; path = emptyList(); floor = null; measured.clear(); lastPose = null }
+    fun clear() { anchor = null; shelf.clear(); things = emptyList(); surfaces = emptyList(); mappedMs = 0L; plannedMs = 0L; room.clear(); scene.clear(); scenery = Scenery.EMPTY; sight = null; plan = EMPTY; planned++; path = emptyList(); floor = null; measured.clear(); lastPose = null }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         background = CameraBackground()
+        cloud = null
     }
 
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
@@ -125,7 +130,8 @@ class CountRenderer(
             s.setCameraTextureName(bg.textureId)
             s.setDisplayGeometry(rotation(), width, height)
             val frame = s.update()
-            bg.draw(frame)
+            val c = cloudView
+            if (c == null) bg.draw(frame) else (cloud ?: Cloud().also { cloud = it }).draw(c, width, height)
             if (frame.timestamp == lastTimestamp) return
             lastTimestamp = frame.timestamp
             // 遅い端末では1コマおきに見る。映像がかくつかないように
@@ -382,7 +388,7 @@ class CountRenderer(
             // 小さな切れ端は、並んで見えるだけなので出さない
             surfaces = flat.filter { f -> areaOf(f.edge) > 0.12f && floor.let { it == null || f.y - it > 0.2f } }.map(::squared)
         }
-        return MapState(things, surfaces, plan.walls, plan.open, floor, now.mapNotNullTo(HashSet()) { shelf.spotOf(it.id)?.id }, path, eye, forward, scenery)
+        return MapState(things, surfaces, plan.walls, plan.open, floor, now.mapNotNullTo(HashSet()) { shelf.spotOf(it.id)?.id }, path, eye, forward, scenery, sight)
     }
 
     /** 今の深度を間取りと風景に足す。深度は映像と同じ向きの、粗い画像（1画素が mm の数） */
@@ -401,6 +407,7 @@ class CountRenderer(
             val sx = it.width / lw.toFloat(); val sy = it.height / lh.toFloat()
             val pose = toShelf.compose(camera.pose)
             val step = max(2, it.width / 40)
+            val columns = it.width / step; val rows = it.height / step; val depths = FloatArray(columns * rows)
             // 深度の画素が、映像のどこにあたるか
             val m = FloatArray(6)
             frame.transformCoordinates2d(Coordinates2d.TEXTURE_NORMALIZED, floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f), Coordinates2d.IMAGE_PIXELS, m)
@@ -414,6 +421,8 @@ class CountRenderer(
             }
             for (v in step / 2 until it.height - 2 step step) for (u in step / 2 until it.width - 2 step step) {
                 val d = at(u, v)
+                val spot = v / step * columns + u / step
+                if (spot < depths.size && u / step < columns) depths[spot] = d
                 if (d !in 0.4f..FAR) continue
                 // 物のふちは、手前と奥の間の、何も無い所の値になる
                 if (abs(at(u + 2, v) - d) > 0.04f * d || abs(at(u, v + 2) - d) > 0.04f * d) continue
@@ -421,6 +430,7 @@ class CountRenderer(
                 room.add(eye, p)
                 if (photo != null) scene.add(eye, p, color(photo, u, v))
             }
+            sight = Sight(eye, vec(pose.xAxis), vec(pose.yAxis), vec(pose.zAxis), fx * sx, fy * sy, cx * sx, cy * sy, step, columns, rows, depths, FAR)
         } } finally { photo?.close() }
     }
 
@@ -446,7 +456,8 @@ class CountRenderer(
         /** 壁の計算。部屋が広がるほど重い */
         const val PLAN_EVERY_MS = 3000L
         const val SCENE_EVERY_MS = 1000L
-        const val DEPTH_EVERY_MS = 150L
+        /** 認識と同じスレッドの時間を使うので、控えめに */
+        const val DEPTH_EVERY_MS = 300L
         /** 深度を使う距離。遠いほど粗くなる */
         const val FAR = 4.5f
         val EMPTY = Plan(emptyList(), emptyList(), null)

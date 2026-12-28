@@ -25,19 +25,19 @@ class PaceTest {
         assertTrue(p.due(0, 0))
         // 休みなく回すと 10 秒で約 100 回
         val n = rounds(p, 0, 10_000, motion = { slide(0.01f) })
-        assertTrue("$n", n in 25..31)
+        assertTrue("$n", n in 40..51)
     }
 
     @Test fun slowsDownWhenNothingChanges() {
         val p = Pace()
         rounds(p, 0, 10_000)
-        assertTrue(rounds(p, 10_000, 20_000) <= 11)
+        assertTrue(rounds(p, 10_000, 20_000) <= 17)
     }
 
     @Test fun handShakeIsNotMovement() {
         val p = Pace()
         rounds(p, 0, 10_000)
-        assertTrue(rounds(p, 10_000, 20_000) { t -> slide(if (t / 33 % 2 == 0L) 0.02f else -0.02f) } <= 11)
+        assertTrue(rounds(p, 10_000, 20_000) { t -> slide(if (t / 33 % 2 == 0L) 0.02f else -0.02f) } <= 17)
     }
 
     @Test fun speedsUpWhenCameraMovesOrNewThingAppears() {
@@ -61,7 +61,7 @@ class PaceTest {
         assertEquals(gaps.sorted(), gaps)
         assertTrue(gaps[2] > 2 * gaps[0])
         p.finished(600)
-        assertFalse(p.due(1100, 0))
-        assertTrue(p.due(1200, 0))
+        assertFalse(p.due(800, 0))
+        assertTrue(p.due(900, 0))
     }
 }
