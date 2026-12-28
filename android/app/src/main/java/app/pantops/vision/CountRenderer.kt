@@ -81,6 +81,8 @@ class CountRenderer(
     private val measured = HashMap<Int, Int>()   // 追っている物 → 何回目に見つけた時まで測ったか
     private var checked = 0
     private var tidied = 0
+    private var lastFound = emptyMap<Int, Int>()
+    private var missing = emptyList<Pair<Int, Box>>()   // 画面の中にあるはずなのに、今は見つかっていない物
     private var costMs = 0L
     private var skipped = false
     private var pixels = ByteArray(0)
@@ -212,7 +214,8 @@ class CountRenderer(
         trace(now)
         val a = anchor
         val placed = if (tracking && a?.trackingState == TrackingState.TRACKING) remembered(camera, a, now) else emptyList()
-        shelf.missing = placed.filter { val b = it.box; b.left > 0.05f && b.top > 0.05f && b.right < 0.95f && b.bottom < 0.95f }.mapTo(HashSet()) { -it.id }
+        missing = placed.filter { val b = it.box; b.left > 0.05f && b.top > 0.05f && b.right < 0.95f && b.bottom < 0.95f }.map { -it.id to it.box }
+        shelf.missing = missing.mapTo(HashSet()) { it.first }
         if (tracking) check(frame, camera, placed, now)
         onState(CountState(single(now).map(::label) + placed, shelf.totals(), shelf.unknown, tracking,
             camera.trackingFailureReason, a?.trackingState == TrackingState.STOPPED, if (withMap && tracking && a?.trackingState == TrackingState.TRACKING) map(s, frame, camera, a, now) else null))
@@ -223,7 +226,11 @@ class CountRenderer(
         val seen = now.filter { it.found > 0 }.mapNotNull { i -> shelf.spotOf(i.id)?.let { i.box to it } }
         for (i in seen.indices) for (j in 0 until i) if (seen[i].first.iou(seen[j].first) < 0.3f) shelf.apart(seen[i].second, seen[j].second)
         shelf.tidy()
-        if (vision().roundView == Sweep.FULL) shelf.round(seen.mapTo(HashSet()) { it.second.id }, shelf.missing)
+        // 拡大して一部だけを見た回は、その範囲だけで比べる
+        val view = vision().roundView
+        val fresh = now.filter { it.found > 0 && it.found != lastFound[it.id] }.mapNotNullTo(HashSet()) { shelf.spotOf(it.id)?.id }
+        lastFound = now.associate { it.id to it.found }
+        shelf.round(fresh, missing.filter { (_, b) -> b.top >= view.top && b.bottom <= view.bottom && b.left >= view.left && b.right <= view.right }.mapTo(HashSet()) { it.first })
     }
 
     /** 1つの物に付いた枠が2つあれば、よく見えている方だけを出す */

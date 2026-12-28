@@ -208,18 +208,19 @@ class Shelf {
     }
 
     /**
-     * 認識が全体を一巡するたびに呼ぶ。[found] は今見つかった物、[inView] は画面の中にあるはずなのに見つからない物。
-     * 誤差に収まる近さの2つが、何度見ても片方しか見つからないなら、1つの物を場所を変えて2回数えたとみなす。
+     * 認識が1回終わるたびに呼ぶ。[found] は今見つかった物、[inView] は今見た範囲にあるはずなのに見つからない物。
+     * 近くの2つが、何度見ても片方しか見つからないなら、1つの物を場所を変えて2回数えたとみなす。離れているほど、多くの回数を求める。
+     * 回り込んで見た物は正面から見た物とずれて見えるが、正面に戻ると片方だけが見つかるので、ここでまとまる。
      * 同時に見つかったことがある2つは、別の物なので、まとめにくくする
      */
     fun round(found: Set<Int>, inView: Set<Int>) {
         val here = all.values.filter { it.id in found || it.id in inView }
-        fun near(a: Spot, b: Spot) = offset(a.at, a.ray, a.far, a.width, a.height, b.at, b.ray, b.far, b.width, b.height) < 1f
         for (a in here) for (b in here) {
             if (a === b || all[a.id] == null || all[b.id] == null || a.id !in found) continue
             if (b.id in found) { if (a.id < b.id) { a.together[b.id] = (a.together[b.id] ?: 0) + 1; b.together[a.id] = a.together[b.id]!! }; continue }
-            if (!near(a, b) || a.decided && b.decided) continue
-            val n = (b.alone[a.id] ?: 0) + 1; b.alone[a.id] = n
+            val gap = offset(a.at, a.ray, a.far, a.width, a.height, b.at, b.ray, b.far, b.width, b.height)
+            if (gap >= WIDE || a.decided && b.decided) continue
+            val n = (b.alone[a.id] ?: 0) + if (gap < 1f) 2 else 1; b.alone[a.id] = n
             if (n < ALONE * (1 + 2 * (a.together[b.id] ?: 0))) continue
             if (b.decided || b.name != null && a.name == null) merge(b, a) else merge(a, b)
         }
@@ -312,8 +313,10 @@ class Shelf {
         /** 続けて何回見つからなければ消すか */
         const val GONE = 10
         const val PART_GONE = 3
-        /** 何巡続けて片方しか見つからなければ、まとめるか */
-        const val ALONE = 3
+        /** 片方しか見つからなかった証拠が、これだけ貯まればまとめる。誤差に収まる近さなら1回で 2、離れていれば 1 */
+        const val ALONE = 6
+        /** 誤差の何倍まで離れた物を、同じ物かと疑うか */
+        const val WIDE = 2.2f
         /** 奥行きの誤差（カメラからの距離に対する割合）と、横のずれ（m）。模擬実験で決めた（docs/design.md） */
         const val DEEP = 0.1f
         const val SIDE = 0.09f
