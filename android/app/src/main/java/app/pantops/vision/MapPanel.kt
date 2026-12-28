@@ -287,6 +287,7 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     /** 輪郭の形を、奥へ行くほど細くしながら重ねて、丸みを出す。裏側は見えないので見当。一番手前に切り抜いた写真を貼る */
     private fun solid(canvas: Canvas, t: Thing, c: List<Vec3>, line: FloatArray, base: Int, stocked: Boolean) {
         val front = depth(view.eye, t.facing) < depth(c[0], t.facing)
+        val ring = FloatArray(line.size); val old = FloatArray(line.size)
         for (n in 0..SLICES) {
             val turn = if (front) 1 - n / SLICES.toFloat() else n / SLICES.toFloat()
             val k = 0.55f * sin(1.4f * turn); val thin = cos(1.4f * turn)
@@ -296,11 +297,28 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
                 if (!put(Vec3(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k), quad, 2 * i)) return
             }
             if (!matrix.setPolyToPoly(UNIT, 0, quad, 0, 4)) return
-            path.rewind()
-            for (i in line.indices step 2) { val x = 0.5f + (line[i] - 0.5f) * thin; if (i == 0) path.moveTo(x, line[1]) else path.lineTo(x, line[i + 1]) }
-            path.close()
-            path.transform(matrix)
+            for (i in line.indices) ring[i] = if (i % 2 == 0) 0.5f + (line[i] - 0.5f) * thin else line[i]
+            matrix.mapPoints(ring)
             val last = n == SLICES
+            // 前の形との間を面でつなぐ。大きな物でも、縁が段にならない
+            if (n > 0) {
+                path.rewind()
+                for (i in line.indices step 2) {
+                    val j = (i + 2) % line.size
+                    // 向きの違う四角が重なると穴になるので、向きをそろえる
+                    val a = (ring[i] - old[i]) * (ring[j + 1] - old[i + 1]) - (ring[i + 1] - old[i + 1]) * (ring[j] - old[i])
+                    path.moveTo(old[i], old[i + 1])
+                    if (a >= 0) { path.lineTo(ring[i], ring[i + 1]); path.lineTo(ring[j], ring[j + 1]); path.lineTo(old[j], old[j + 1]) }
+                    else { path.lineTo(old[j], old[j + 1]); path.lineTo(ring[j], ring[j + 1]); path.lineTo(ring[i], ring[i + 1]) }
+                    path.close()
+                }
+                fill.color = ColorUtils.blendARGB(base, Color.BLACK, 0.15f + 0.3f * turn)
+                canvas.drawPath(path, fill)
+            }
+            ring.copyInto(old)
+            path.rewind()
+            for (i in ring.indices step 2) if (i == 0) path.moveTo(ring[0], ring[1]) else path.lineTo(ring[i], ring[i + 1])
+            path.close()
             fill.color = ColorUtils.blendARGB(base, Color.BLACK, if (last) 0.1f else 0.15f + 0.3f * turn)
             canvas.drawPath(path, fill)
             val photo = t.photo
@@ -346,7 +364,7 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     }
 
     private companion object {
-        const val SLICES = 7
+        const val SLICES = 5
         /** 風景の1画素を、画面の何画素で描くか */
         const val DOT = 3
         val UNIT = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)

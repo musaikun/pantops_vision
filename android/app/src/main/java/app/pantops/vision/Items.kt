@@ -61,8 +61,8 @@ class ItemLibrary(private val file: File) {
     }
 
     companion object {
-        // 似た包装31品目の写真で、違う品目どうしの95%が 0.81 より下だった（docs/design.md）
-        const val SIMILAR = 0.82f
+        // 上げるほど、教えていない物に名前が付く誤りは減り、名前の付かない物が増える（docs/design.md）
+        const val SIMILAR = 0.84f
         const val MARGIN = 0.02f
         /** 候補として見せるだけの下限 */
         const val MAYBE = 0.7f

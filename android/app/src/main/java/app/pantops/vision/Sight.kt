@@ -21,7 +21,7 @@ class Sight(
         if (c >= columns || r >= rows) return false
         val measured = depths[r * columns + c]
         // 深度は遠いほど粗い
-        return measured <= 0f || d < measured + 0.08f + 0.05f * d
+        return measured <= 0f || d < measured + 0.12f + 0.08f * d
     }
 
     companion object {

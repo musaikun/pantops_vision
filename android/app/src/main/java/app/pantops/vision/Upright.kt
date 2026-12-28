@@ -45,21 +45,22 @@ fun upright(img: Yuv, corners: FloatArray, buffer: ByteArray, maxShort: Int = MA
     return Frame(out, w * 4, 0, 0, w, h)
 }
 
-/** 画面の中の枠が、元の映像のどこに当たるか。まわりも少しだけ入れる */
-fun cornersOf(box: Box, screen: FloatArray): FloatArray {
-    val (l, t, r, b) = widened(box)
+/** 画面の中の枠が、元の映像のどこに当たるか。まわりも [room] の割合だけ入れる */
+fun cornersOf(box: Box, screen: FloatArray, room: Float = MARGIN): FloatArray {
+    val (l, t, r, b) = widened(box, room)
     fun at(x: Float, y: Float, k: Int) = screen[k] + (screen[2 + k] - screen[k]) * x + (screen[4 + k] - screen[k]) * y
     return floatArrayOf(at(l, t, 0), at(l, t, 1), at(r, t, 0), at(r, t, 1), at(l, b, 0), at(l, b, 1))
 }
 
-private fun widened(b: Box): Box {
-    val mx = (b.right - b.left) * MARGIN; val my = (b.bottom - b.top) * MARGIN
+/** 枠より少し広い範囲 */
+fun widened(b: Box, room: Float = MARGIN): Box {
+    val mx = (b.right - b.left) * room; val my = (b.bottom - b.top) * room
     return Box((b.left - mx).coerceAtLeast(0f), (b.top - my).coerceAtLeast(0f), (b.right + mx).coerceAtMost(1f), (b.bottom + my).coerceAtMost(1f))
 }
 
 /** [cornersOf] で切り抜いた写真の中で、元の枠がどこにあるか */
-fun boxInside(box: Box): Box {
-    val w = widened(box); val sx = w.right - w.left; val sy = w.bottom - w.top
+fun boxInside(box: Box, room: Float = MARGIN): Box {
+    val w = widened(box, room); val sx = w.right - w.left; val sy = w.bottom - w.top
     return Box((box.left - w.left) / sx, (box.top - w.top) / sy, (box.right - w.left) / sx, (box.bottom - w.top) / sy)
 }
 

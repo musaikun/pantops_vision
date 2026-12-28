@@ -21,6 +21,7 @@ import com.google.ar.core.exceptions.UnavailableException
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 import kotlin.math.max
+import kotlin.math.min
 
 /** 開くとすぐ数え始める画面。空間の位置で覚えるので、通り過ぎても戻っても1つの物は1回だけ数える */
 class CountActivity : VisionActivity() {
@@ -182,7 +183,7 @@ class CountActivity : VisionActivity() {
         val key = keys.load()
         if (key == null) { askKey(); return }
         gl.queueEvent {
-            val photos = renderer.shelf.toAsk().map { it.id to it.photo!!.jpeg }
+            val photos = renderer.shelf.toAsk().map { it.id to it.photo!! }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 val dialog = AlertDialog.Builder(this).setNeutralButton(R.string.change_key) { _, _ -> askKey() }.setNegativeButton(R.string.cancel, null)
@@ -216,7 +217,7 @@ class CountActivity : VisionActivity() {
     }
 
     @RequiresApi(26)
-    private fun sendToAi(key: String, photos: List<Pair<Int, ByteArray>>) {
+    private fun sendToAi(key: String, photos: List<Pair<Int, Photo>>) {
         if (sending) return
         sending = true
         say(getString(R.string.asking_ai, 0, photos.size))
@@ -257,10 +258,9 @@ class CountActivity : VisionActivity() {
     }
 
     /** 送る写真は、文字が読める範囲で小さくする。費用は写真の広さで決まる */
-    private fun shrink(jpeg: ByteArray): ByteArray {
-        val b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
-        val k = SEND / max(b.width, b.height).toFloat()
-        if (k >= 1) return jpeg
+    private fun shrink(photo: Photo): ByteArray {
+        val b = around(BitmapFactory.decodeByteArray(photo.jpeg, 0, photo.jpeg.size), photo.box)
+        val k = min(1f, SEND / max(b.width, b.height).toFloat())
         return ByteArrayOutputStream().also { b.scale((b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1)).compress(Bitmap.CompressFormat.JPEG, 88, it) }.toByteArray()
     }
 
