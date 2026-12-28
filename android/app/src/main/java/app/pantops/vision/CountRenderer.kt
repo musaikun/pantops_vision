@@ -79,6 +79,7 @@ class CountRenderer(
     private var distance = 1.5f   // 最近測った物までの距離
     private val measured = HashMap<Int, Int>()   // 追っている物 → 何回目に見つけた時まで測ったか
     private var checked = 0
+    private var tidied = 0
     private var costMs = 0L
     private var skipped = false
     private var pixels = ByteArray(0)
@@ -195,12 +196,26 @@ class CountRenderer(
             // 一度に測ると重いので、順番に少しずつ
             repeat(min(PER_FRAME, fresh.size)) { measure(s, frame, camera, fresh[turn++ % fresh.size]) }
         }
+        if (vision().rounds != tidied) { tidied = vision().rounds; tidy(now) }
         trace(now)
         val a = anchor
         val placed = if (tracking && a?.trackingState == TrackingState.TRACKING) remembered(camera, a, now) else emptyList()
         if (tracking) check(frame, camera, placed)
-        onState(CountState(now.map(::label) + placed, shelf.totals(), shelf.unknown, tracking,
+        onState(CountState(single(now).map(::label) + placed, shelf.totals(), shelf.unknown, tracking,
             camera.trackingFailureReason, a?.trackingState == TrackingState.STOPPED, if (withMap && tracking && a?.trackingState == TrackingState.TRACKING) map(s, frame, camera, a, now) else null))
+    }
+
+    /** 認識が1回終わるたびに、重なって数えた物をまとめる */
+    private fun tidy(now: List<Shown>) {
+        val seen = now.filter { it.found > 0 }.mapNotNull { i -> shelf.spotOf(i.id)?.let { i.box to it } }
+        for (i in seen.indices) for (j in 0 until i) if (seen[i].first.iou(seen[j].first) < 0.3f) shelf.apart(seen[i].second, seen[j].second)
+        shelf.tidy()
+    }
+
+    /** 1つの物に付いた枠が2つあれば、よく見えている方だけを出す */
+    private fun single(now: List<Shown>): List<Shown> {
+        val best = now.sortedByDescending { it.found }.distinctBy { shelf.spotOf(it.id)?.id ?: -it.id }.mapTo(HashSet()) { it.id }
+        return now.filter { it.id in best }
     }
 
     private fun label(i: Shown): Shown {

@@ -70,7 +70,13 @@ class Tracker {
                 next += Track(inner.firstOrNull()?.id ?: nextId++, det.label, det.box, 1, nowMs, det.score >= SURE || inner.any { it.shown }, zoomed = zoomed)
             }
         }
-        tracks = next.sortedBy { it.id }
+        // 全体と拡大で別々に見つけた同じ物や、動いて重なった枠は、先に見つけた方だけを残す
+        val kept = ArrayList<Track>()
+        for (t in next.sortedBy { it.id }) {
+            val i = kept.indexOfFirst { it.box.iou(t.box) > ONE }
+            if (i < 0) kept += t else if (t.shown && !kept[i].shown) kept[i] = kept[i].copy(shown = true)
+        }
+        tracks = kept
         return shown
     }
 
@@ -103,6 +109,8 @@ class Tracker {
         const val SURE = 0.5f
         /** これ以上なら、2コマ続けて見えたら出す */
         const val LIKELY = 0.3f
+        /** これより重なる枠は、同じ物とみなす */
+        const val ONE = 0.6f
         /** 見失ってから消すまで */
         const val KEEP_MS = 500L
     }
