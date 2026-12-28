@@ -82,6 +82,13 @@ fun areaOf(line: FloatArray): Float {
     return abs(s / 2)
 }
 
+/** 写真のうち、物の枠と、そのまわりを少しだけ */
+fun around(full: Bitmap, box: Box): Bitmap {
+    val b = widened(box)
+    val x = (b.left * full.width).toInt(); val y = (b.top * full.height).toInt()
+    return Bitmap.createBitmap(full, x, y, max(1, min(full.width - x, ((b.right - b.left) * full.width).toInt())), max(1, min(full.height - y, ((b.bottom - b.top) * full.height).toInt())))
+}
+
 /** 写真の中の枠を、輪郭で切り抜く。[line] は枠に対する割合 */
 fun cutOut(full: Bitmap, b: Box, line: FloatArray, longest: Float): Bitmap {
     val w = (b.right - b.left) * full.width; val h = (b.bottom - b.top) * full.height

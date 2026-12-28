@@ -46,6 +46,8 @@ class Spot(val id: Int, var at: Vec3, var width: Float, var height: Float) {
     /** 見えるはずなのに、続けて見つからなかった回数 */
     internal var absent = 0
     internal val votes = HashMap<String, Int>()
+    /** 見た目を調べても、どの品目とも言えなかった回数 */
+    internal var blanks = 0
 }
 
 /**
@@ -117,10 +119,10 @@ class Shelf {
         spot.width = mix(spot.width, s.width, w)
         spot.height = mix(spot.height, s.height, w)
         if (s.look != null) spot.look = s.look
-        if (s.name != null && !spot.chosen) {
-            spot.votes[s.name] = (spot.votes[s.name] ?: 0) + 1
-            spot.name = spot.votes.maxByOrNull { it.value }!!.key
-        }
+        if (spot.chosen) return
+        if (s.name != null) spot.votes[s.name] = (spot.votes[s.name] ?: 0) + 1 else if (s.look != null) spot.blanks++ else return
+        // たまたま一度似て見えただけの名前を残さない
+        spot.name = spot.votes.maxByOrNull { it.value }?.takeIf { it.value > spot.blanks }?.key
     }
 
     /** 横は物の半分まで、奥行きは1つ分まで同じ物とみなす。奥行きの方が測る誤差が大きい */
@@ -159,7 +161,7 @@ class Shelf {
 
     /** 新しく教わった後、まだ名前の無い物を見直す。もう写っていない物にも名前が付く */
     fun rematch(match: (FloatArray) -> String?) {
-        for (s in all.values) if (s.name == null) s.name = s.look?.let(match)
+        for (s in all.values) { s.blanks = 0; if (s.name == null) s.name = s.look?.let(match)?.also { s.votes[it] = 1 } }
     }
 
     fun forget(name: String) {

@@ -53,15 +53,19 @@ class Vision(
     fun heatText() = heat.text()
 
     /** このコマの映像が要るか。要らないコマでは映像を変換しない（変換は重い）。[camera] のスレッドで呼ぶ */
-    fun wantsImage() = picking != null || due(SystemClock.elapsedRealtime())
+    fun wantsImage() = due(SystemClock.elapsedRealtime())
+
+    /** 名前を付ける物の見た目を取るために、変換した映像がすぐ要るか */
+    val wantsPick get() = picking != null
 
     private fun due(now: Long) = !busy && pace.due(now, heat.level) && models.canFind
 
     /**
      * [camera] から、毎コマ呼ぶ。[f] の中身は次に呼ばれるまで変えない。[motion] は直前のコマからの動き。
-     * 分からなければ映像から読むので、[f] が要る。[motion] が分かり、[wantsImage] でなければ [f] は無くてよい
+     * 分からなければ映像から読むので、[f] が要る。[motion] が分かり、[wantsImage] でなければ [f] は無くてよい。
+     * [later] は、認識のスレッドで映像を変換する方法を返す。使うときだけ呼ぶ
      */
-    fun onFrame(f: Frame?, motion: Motion? = null) {
+    fun onFrame(f: Frame?, motion: Motion? = null, later: (() -> () -> Frame)? = null) {
         if (closed) return
         val now = SystemClock.elapsedRealtime()
         frameTimes.addLast(now)
@@ -70,21 +74,27 @@ class Vision(
         (motion ?: lastGray?.let { old -> gray?.let { Flow.between(old, it) } })?.let { tracker.move(it); pace.moved(it, now); if (busy) sinceSent += it }
         lastGray = gray
         publish()
-        if (f == null) return
+        if (f == null) {
+            if (later != null && due(now)) later().let { make -> send(now) { make() } }
+            return
+        }
         picking?.let { picking = null; it(f) }
-        if (due(now)) send(f, now)
+        if (due(now)) {
+            if (workBuffer.size != f.px.size) workBuffer = ByteArray(f.px.size)
+            val copy = f.copyInto(workBuffer)
+            send(now) { copy }
+        }
     }
 
-    private fun send(f: Frame, now: Long) {
+    private fun send(now: Long, frame: () -> Frame) {
         busy = true
         pace.started(now)
         val done = rounds
         sinceSent = ArrayList()
-        if (workBuffer.size != f.px.size) workBuffer = ByteArray(f.px.size)
-        val copy = f.copyInto(workBuffer)
-        val view = sweep.next(f.width, f.height)
         val targets = if (models.canTell) identities.nextFew(tracker.shown, now, LOOKS) else emptyList()
         onWorker {
+            val copy = frame()
+            val view = sweep.next(copy.width, copy.height)
             val t0 = SystemClock.elapsedRealtime()
             heat.read(t0, done)
             val found = Sweep.toScreen(detector.detect(if (view == Sweep.FULL) copy else copy.part(view)), view)
