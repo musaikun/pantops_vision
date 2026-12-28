@@ -43,6 +43,10 @@ class Spot(val id: Int, var at: Vec3, var width: Float, var height: Float) {
     /** 最初に見た向き */
     var facing = Vec3(0f, 0f, -1f)
     internal var times = 0
+    /** 並んで見えたことがある物。別の物だと分かっている */
+    internal val apart = HashSet<Int>()
+    /** 人が名前を選んだか、数えないと決めた */
+    val decided get() = chosen || ignored
     /** 見えるはずなのに、続けて見つからなかった回数 */
     internal var absent = 0
     internal val votes = HashMap<String, Int>()
@@ -148,6 +152,56 @@ class Shelf {
         if (++spot.absent > spot.times.coerceIn(GONE, 3 * GONE)) all.remove(spot.id)
     }
 
+    /** 今、別々の枠で並んで見えている2つ */
+    fun apart(a: Spot, b: Spot) { if (a !== b) { a.apart += b.id; b.apart += a.id } }
+
+    /** 同じ物を2つに数えていたら、1つにまとめる */
+    fun tidy() {
+        // 人が決めた物、名前のある物、何度も見た物を残す
+        val order = all.values.sortedWith(compareByDescending<Spot> { it.decided }.thenByDescending { it.name != null }.thenByDescending { it.times })
+        val kept = ArrayList<Spot>()
+        for (s in order) {
+            val same = kept.firstOrNull { !(it.decided && s.decided) && same(it, s) }
+            if (same == null) kept += s else merge(same, s)
+        }
+    }
+
+    /**
+     * 写した向きから見た四角が大きく重なり、奥行きもほぼ同じなら、同じ物。固い物が2つ、同じ所にあることはない。
+     * 小さな物が大きな物の前に載っているだけなら、四角の大きさが違うのでまとめない
+     */
+    private fun same(a: Spot, b: Spot): Boolean {
+        val dx = b.at.x - a.at.x; val dy = b.at.y - a.at.y; val dz = b.at.z - a.at.z
+        val f = a.facing
+        val side = kotlin.math.abs(-f.z * dx + f.x * dz); val along = kotlin.math.abs(f.x * dx + f.z * dz)
+        // 違う側から写した物は、幅が同じ向きの長さではない
+        if (f.x * b.facing.x + f.z * b.facing.z < 0.7f) return false
+        fun shared(gap: Float, p: Float, q: Float) = min(min(p, q), (p + q) / 2 - gap)
+        val w = shared(side, a.width, b.width); val h = shared(kotlin.math.abs(dy), a.height, b.height)
+        if (w <= 0 || h <= 0) return false
+        if (w * h / (a.width * a.height + b.width * b.height - w * h) < OVERLAP) return false
+        // 奥行きは測る誤差が大きい。並んで見えたことが無ければ、少し離れていても同じ物とみなす
+        val small = min(a.size, b.size)
+        return along < if (b.id in a.apart) (0.6f * small).coerceIn(0.03f, 0.15f) else (1.2f * small).coerceIn(0.05f, 0.25f)
+    }
+
+    private fun merge(to: Spot, from: Spot) {
+        for ((track, id) in bound.entries.map { it.key to it.value }) if (id == from.id) bound[track] = to.id
+        all.remove(from.id)
+        to.times += from.times
+        to.absent = 0
+        to.apart += from.apart
+        for (s in all.values) if (from.id in s.apart) s.apart += to.id
+        for ((name, n) in from.votes) to.votes[name] = (to.votes[name] ?: 0) + n
+        to.blanks += from.blanks
+        if (to.name == null && !to.decided) to.name = from.name
+        if (to.guess == null) to.guess = from.guess
+        if (to.read == null) to.read = from.read
+        if (to.look == null) to.look = from.look
+        val p = from.photo
+        if (p != null && p.quality > (to.photo?.quality ?: 0f)) to.photo = p
+    }
+
     fun clear() { all.clear(); bound.clear(); pending.clear() }
 
     fun choose(spot: Spot, name: String) {
@@ -179,6 +233,8 @@ class Shelf {
 
     companion object {
         const val GUESSED = "？"
+        /** 四角がこれだけ重なれば（重なり÷合わせた広さ）、同じ物とみなす */
+        const val OVERLAP = 0.42f
         /** 場所を決めるまでに測る回数 */
         const val SAMPLES = 3
         /** 続けて何回見つからなければ消すか */
