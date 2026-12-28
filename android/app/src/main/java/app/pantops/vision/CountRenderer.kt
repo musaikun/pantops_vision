@@ -200,7 +200,7 @@ class CountRenderer(
         trace(now)
         val a = anchor
         val placed = if (tracking && a?.trackingState == TrackingState.TRACKING) remembered(camera, a, now) else emptyList()
-        if (tracking) check(frame, camera, placed)
+        if (tracking) check(frame, camera, placed, now)
         onState(CountState(single(now).map(::label) + placed, shelf.totals(), shelf.unknown, tracking,
             camera.trackingFailureReason, a?.trackingState == TrackingState.STOPPED, if (withMap && tracking && a?.trackingState == TrackingState.TRACKING) map(s, frame, camera, a, now) else null))
     }
@@ -268,19 +268,21 @@ class CountRenderer(
     }
 
     /** 認識が1回終わるたびに、見えるはずなのに見つからなかった物を確かめる */
-    private fun check(frame: ArFrame, camera: Camera, placed: List<Shown>) {
+    private fun check(frame: ArFrame, camera: Camera, placed: List<Shown>, now: List<Shown>) {
         val rounds = vision().rounds
         if (rounds == checked) return
         checked = rounds
         if (vision().roundView != Sweep.FULL) return
         for (i in placed) {
             val b = i.box; val spot = shelf.spot(-i.id) ?: continue
-            if (b.left < 0.05f || b.top < 0.05f || b.right > 0.95f || b.bottom > 0.95f || min(b.right - b.left, b.bottom - b.top) < BIG) continue
+            // 今見つかっている大きな物の中に収まっている物は、その一部を囲んだだけかもしれない
+            val part = now.any { it.found > 0 && it.box.area < 4 * b.area && b.area < it.box.area && it.box.shared(b) > 0.7f * b.area }
+            if (b.left < 0.05f || b.top < 0.05f || b.right > 0.95f || b.bottom > 0.95f || min(b.right - b.left, b.bottom - b.top) < if (part) BIG / 2 else BIG) continue
             // 手前に別の物があって隠れているだけかもしれない。奥まで見通せた時だけ数える
             val hit = frame.hitTest((b.left + b.right) / 2 * width, (b.top + b.bottom) / 2 * height).firstOrNull { it.trackable is DepthPoint } ?: continue
             val at = anchor?.pose?.transformPoint(floatArrayOf(spot.at.x, spot.at.y, spot.at.z)) ?: return
             val eye = camera.pose.translation
-            if (hit.distance > vec(at).distanceTo(vec(eye)) - max(0.1f, spot.size)) shelf.absent(spot)
+            if (hit.distance > vec(at).distanceTo(vec(eye)) - max(0.1f, spot.size)) if (part) shelf.absentPart(spot) else shelf.absent(spot)
         }
     }
 
@@ -293,7 +295,10 @@ class CountRenderer(
         photographing = true
         spot.photoTriedMs = now
         img.keep()
-        val old = spot.photo?.quality ?: 0f
+        // 前の写真が物の一部しか写していなければ、写りの良さに関わらず取り直す
+        val shape = (box.right - box.left) * width / ((box.bottom - box.top) * height)
+        val better = spot.photo.let { it == null || !alike(it.aspect, shape) && alike(spot.width / spot.height, shape) && !alike(spot.width / spot.height, it.aspect) }
+        val old = if (better) 0f else spot.photo!!.quality
         photographer.execute {
             try {
                 val f = upright(img.yuv, cornersOf(box, img.corners, ROOM), ByteArray(0), PHOTO_SHORT)
@@ -318,8 +323,11 @@ class CountRenderer(
 
     /** 裏で作った写真を受け取る */
     private fun collect() {
-        while (true) { val (spot, p) = photos.poll() ?: return; val old = spot.photo; spot.photo = p.apply { outline = old?.outline; cut = old?.cut } }
+        while (true) { val (spot, p) = photos.poll() ?: return; val old = spot.photo?.takeIf { alike(it.aspect, p.aspect) }; spot.photo = p.apply { outline = old?.outline; cut = old?.cut } }
     }
+
+    /** 形（横÷縦）がほぼ同じか */
+    private fun alike(a: Float, b: Float) = a / b in 0.75f..1.33f
 
     /** 残した写真から、1つずつ輪郭を取り、文字を読む。今写っている物を先に */
     private fun trace(now: List<Shown>) {
@@ -338,7 +346,7 @@ class CountRenderer(
                     val b = photo.box
                     val inBox = FloatArray(line.size) { if (it % 2 == 0) (line[it] - b.left) / (b.right - b.left) else (line[it] - b.top) / (b.bottom - b.top) }
                     // 枠のほんの一部しか無ければ、ラベルなど別の物を取っている
-                    if (areaOf(inBox) > 0.35f) { photo.cut = cutOut(full, b, inBox, THUMB); photo.outline = inBox }
+                    if (areaOf(inBox) > 0.35f && raggedness(line, full.width.toFloat(), full.height.toFloat()) < RAGGED) { photo.cut = cutOut(full, b, inBox, THUMB); photo.outline = inBox }
                 }
             } catch (e: Exception) {
                 Log.w("Vision", "輪郭を取れない", e)
@@ -418,6 +426,8 @@ class CountRenderer(
         /** 写真に入れる、枠のまわり。狭いと、枠が少しずれただけで輪郭が切れる（docs/design.md） */
         const val ROOM = 0.2f
         const val PHOTO_EVERY_MS = 400L
+        /** これよりがたついた輪郭は、手前の物に切られたか、隣の物と混ざっている。使わずに四角で囲む（docs/design.md） */
+        const val RAGGED = 1.3f
         const val THUMB = 160f
         const val STEP = 0.15f
         const val MAX_STEPS = 2000

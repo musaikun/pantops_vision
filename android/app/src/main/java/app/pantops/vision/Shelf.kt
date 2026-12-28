@@ -20,6 +20,8 @@ class Photo(val jpeg: ByteArray, val thumb: Bitmap, val width: Int, val height: 
     @Volatile var outline: FloatArray? = null
     @Volatile var cut: Bitmap? = null
     var traced = false
+    /** 写っている形（横÷縦） */
+    val aspect get() = (box.right - box.left) * width / ((box.bottom - box.top) * height)
 }
 
 /** 棚の上の1つの物。同じ場所に戻ってきたら、同じ物として扱う */
@@ -152,6 +154,12 @@ class Shelf {
         if (++spot.absent > spot.times.coerceIn(GONE, 3 * GONE)) all.remove(spot.id)
     }
 
+    /** 大きな物の一部だけを囲んでいるらしい物が、続けて見つからなかった。別の物なら、また見つかる */
+    fun absentPart(spot: Spot) {
+        if (spot.decided) return
+        if (++spot.absent > PART_GONE) all.remove(spot.id)
+    }
+
     /** 今、別々の枠で並んで見えている2つ */
     fun apart(a: Spot, b: Spot) { if (a !== b) { a.apart += b.id; b.apart += a.id } }
 
@@ -239,6 +247,7 @@ class Shelf {
         const val SAMPLES = 3
         /** 続けて何回見つからなければ消すか */
         const val GONE = 10
+        const val PART_GONE = 3
     }
 }
 

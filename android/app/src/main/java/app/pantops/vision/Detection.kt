@@ -9,12 +9,12 @@ import kotlin.math.sqrt
 data class Box(val left: Float, val top: Float, val right: Float, val bottom: Float) {
     val area get() = max(0f, right - left) * max(0f, bottom - top)
 
+    /** 重なっている広さ */
+    fun shared(o: Box) = max(0f, min(right, o.right) - max(left, o.left)) * max(0f, min(bottom, o.bottom) - max(top, o.top))
+
     fun iou(o: Box): Float {
-        val w = min(right, o.right) - max(left, o.left)
-        val h = min(bottom, o.bottom) - max(top, o.top)
-        if (w <= 0 || h <= 0) return 0f
-        val inter = w * h
-        return inter / (area + o.area - inter)
+        val inter = shared(o)
+        return if (inter > 0) inter / (area + o.area - inter) else 0f
     }
 }
 

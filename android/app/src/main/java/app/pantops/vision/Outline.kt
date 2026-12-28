@@ -75,6 +75,27 @@ private fun thin(p: List<FloatArray>): List<FloatArray> {
     return if (gap < 0.004f) listOf(a, b) else thin(p.subList(0, far + 1)).dropLast(1) + thin(p.subList(far, p.size))
 }
 
+/** 線のがたつき。ぴんと張った外周と比べた長さで、でこぼこが無ければ 1。[w]×[h] は、割合を長さに戻す大きさ */
+fun raggedness(line: FloatArray, w: Float, h: Float): Float {
+    val p = List(line.size / 2) { floatArrayOf(line[2 * it] * w, line[2 * it + 1] * h) }
+    fun around(q: List<FloatArray>) = q.indices.sumOf { i -> val n = q[(i + 1) % q.size]; hypot(n[0] - q[i][0], n[1] - q[i][1]).toDouble() }.toFloat()
+    fun side(q: List<FloatArray>): List<FloatArray> {
+        val out = ArrayList<FloatArray>()
+        for (c in q) {
+            while (out.size > 1) {
+                val a = out[out.size - 2]; val b = out.last()
+                if ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0) break
+                out.removeAt(out.size - 1)
+            }
+            out += c
+        }
+        return out.dropLast(1)
+    }
+    val order = p.sortedWith(compareBy({ it[0] }, { it[1] }))
+    val tight = around(side(order) + side(order.reversed()))
+    return if (tight > 0) around(p) / tight else 1f
+}
+
 /** 囲んだ広さ。枠いっぱいで 1 */
 fun areaOf(line: FloatArray): Float {
     var s = 0f
