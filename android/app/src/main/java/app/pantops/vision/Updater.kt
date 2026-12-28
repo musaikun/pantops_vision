@@ -66,8 +66,7 @@ class Updater(private val context: Context, private val onFailed: (String) -> Un
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(context.packageName)
-        // 1回目の更新だけ確認が出る。2回目からは、対応する端末なら確認も省かれる
-        if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        // 確認なしで入れる権限は持たない。Play プロテクトに怪しまれる材料を減らす
         val id = installer.createSession(params)
         installer.openSession(id).use { s ->
             s.openWrite("app", 0, apk.length()).use { out ->

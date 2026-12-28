@@ -47,8 +47,8 @@ GPU は設定を変えて3通り試し、だめなら CPU で動く。GPU の答
 
 ### 更新
 
-新しい版があると、画面の下に「0.4.1 に更新」と出る。押すと取ってきて入れる（約50MB。覚えた品目と認識モデルは残る）。
-確認の画面が出るのは最初だけ。Android 12 以降なら2回目からは省かれることがある。
+新しい版があると、画面の下に「0.4.1 に更新」と出る。押すと取ってきて入れる（約45MB。覚えた品目と認識モデルは残る）。
+更新のたびに、Android の確認が1回出る。
 
 出す側は、`android/app/build.gradle.kts` の `versionCode` と `versionName` を上げて `main` に push するだけ。中身を変えたのに版が同じだと、検査で止まる。
 [release.yml](.github/workflows/release.yml) がテストしてから [Releases](https://github.com/musaikun/pantops_vision/releases) に出す。

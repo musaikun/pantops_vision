@@ -37,7 +37,7 @@ jobs:
             mkdir -p ~/.android && printf %s "$KEY" | base64 -d > ~/.android/debug.keystore
             echo "ok=1" >> "$GITHUB_OUTPUT"
           fi
-      - run: ./gradlew testDebugUnitTest lintDebug assembleDebug
+      - run: ./gradlew testDebugUnitTest lintDebug assembleRelease
       - name: Releases に出す
         if: steps.key.outputs.ok
         env:
@@ -46,7 +46,7 @@ jobs:
           ./gradlew -q printVersion > latest.txt
           name=$(sed -n 2p latest.txt)
           if gh release view "v$name" >/dev/null 2>&1; then echo "v$name は配布済み"; exit 0; fi
-          apk=app/build/outputs/apk/debug/app-debug.apk
+          apk=app/build/outputs/apk/release/app-release.apk
           # 鍵が違うと、入れてある物に上書きできない
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"/apksigner verify --print-certs "$apk" |
             grep -q 5db750dbe2497082bc1c85e79c59b7ebacd7d7779926cc0ea26762cf2a921d21 || { echo "::error::署名の鍵が違う"; exit 1; }
