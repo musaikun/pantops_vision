@@ -9,6 +9,8 @@ import kotlin.math.sqrt
 /** 追っている物を1回測った結果。[at] は物の中心、[ray] はカメラから物への向き（長さ1）、単位はm */
 class Sighting(
     val track: Int, val at: Vec3, val ray: Vec3, val width: Float, val height: Float, val name: String?, val look: FloatArray?,
+    /** カメラからの距離（m） */
+    val far: Float = 0f,
 ) {
     /** 幅と高さの小さい方 */
     val size get() = minOf(width, height)
@@ -49,6 +51,12 @@ class Spot(val id: Int, var at: Vec3, var width: Float, var height: Float) {
     internal var times = 0
     /** 並んで見えたことがある物。別の物だと分かっている */
     internal val apart = HashSet<Int>()
+    /** 近くの物と同時に見つかった回数と、相手だけが見つかった回数 */
+    internal val together = HashMap<Int, Int>()
+    internal val alone = HashMap<Int, Int>()
+    /** 最後に見た向きと、カメラからの距離 */
+    internal var ray = Vec3(0f, 0f, -1f)
+    internal var far = 0f
     /** 人が名前を選んだか、数えないと決めた */
     val decided get() = chosen || ignored
     /** 見えるはずなのに、続けて見つからなかった回数 */
@@ -85,7 +93,8 @@ class Shelf {
     fun add(s: Sighting) {
         val own = spotOf(s.track)
         if (own != null) {
-            if (matches(own, s)) { refresh(own, s); return }
+            // 追い続けている物は、奥行きが大きくずれても同じ物
+            if (matches(own, s, DEEP * s.far)) { refresh(own, s); return }
             // 追跡の枠が隣の物へ移った。少し待ってから、場所を決め直す
             val p = pending.getOrPut(s.track) { Pending() }
             p.seen += s
@@ -106,14 +115,15 @@ class Shelf {
         // 測った位置がばらばらなら、まだ決めない
         if (spread > max(0.1f, 2 * last.size)) { pending[track] = Pending(ArrayList(seen.drop(1))); return }
         pending.remove(track)
-        val s = Sighting(track, center, last.ray, middle(seen.map { it.width }), middle(seen.map { it.height }), last.name, last.look)
+        val s = Sighting(track, center, last.ray, middle(seen.map { it.width }), middle(seen.map { it.height }), last.name, last.look, last.far)
         val taken = bound.values.toSet()
         val free = all.values.filter { it.id !in taken && matches(it, s) }.minByOrNull { it.at.distanceTo(s.at) }
         if (free != null) { bound[track] = free.id; refresh(free, s); return }
         // 1つの物に枠が2つ付いた。もう数えてあるので足さない
         if (all.values.any { it.id in taken && it.at.distanceTo(s.at) < reach(it, s) }) return
-        // 空間の位置がずれると、同じ物が隣に見つかり、元の場所では見つからなくなる。新しく足さずに、場所を移す
-        val moved = all.values.filter { it !== left && it.id in missing && it.id !in taken && shifted(it, s) }.minByOrNull { it.at.distanceTo(s.at) }
+        // 奥行きの誤差で、同じ物が離れた所に見つかることがある。元の場所で見つからなくなっていれば、場所を移す
+        val moved = all.values.filter { it !== left && it.id in missing && it.id !in taken }
+            .map { it to offset(it.at, it.ray, it.far, it.width, it.height, s.at, s.ray, s.far, s.width, s.height) }.filter { it.second < 1f }.minByOrNull { it.second }?.first
         if (moved != null) {
             moved.at = s.at
             moved.times = min(moved.times, SAMPLES)
@@ -132,6 +142,7 @@ class Shelf {
     private fun refresh(spot: Spot, s: Sighting) {
         pending.remove(s.track)
         spot.times++
+        spot.ray = s.ray; spot.far = s.far
         spot.absent = 0
         // 空間の補正に付いていけるように、新しい値にも重みを残す
         val w = 1f / minOf(spot.times, 20)
@@ -146,12 +157,12 @@ class Shelf {
     }
 
     /** 横は物の半分まで、奥行きは1つ分まで同じ物とみなす。奥行きの方が測る誤差が大きい */
-    private fun matches(spot: Spot, s: Sighting): Boolean {
+    private fun matches(spot: Spot, s: Sighting, deep: Float = 0f): Boolean {
         val dx = spot.at.x - s.at.x; val dy = spot.at.y - s.at.y; val dz = spot.at.z - s.at.z
         val along = dx * s.ray.x + dy * s.ray.y + dz * s.ray.z
         val side = sqrt(max(0f, dx * dx + dy * dy + dz * dz - along * along))
         val r = reach(spot, s)
-        return side < r && kotlin.math.abs(along) < max(2 * r, 0.08f)
+        return side < r && kotlin.math.abs(along) < max(2 * r, 0.08f) + deep
     }
 
     /** 形がほぼ同じで、物2つ分より近い */
@@ -179,6 +190,41 @@ class Shelf {
     }
 
     /** 今、別々の枠で並んで見えている2つ */
+    /**
+     * 2つの測った位置が、同じ物の誤差に収まるか。1 未満なら収まり、0 に近いほど近い。
+     * 奥行きの誤差は大きいので、それぞれの見た向きには多めに、横には少しだけずれを許す
+     */
+    private fun offset(p: Vec3, r: Vec3, f: Float, w: Float, h: Float, q: Vec3, t: Vec3, g: Float, w2: Float, h2: Float): Float {
+        if (sqrt(w * h / (w2 * h2)) !in 0.5f..2f) return 9f
+        val d = floatArrayOf(p.x - q.x, p.y - q.y, p.z - q.z); val u = floatArrayOf(r.x, r.y, r.z); val v = floatArrayOf(t.x, t.y, t.z)
+        val deep = min(min(w, h), min(w2, h2)) / 2
+        val a = DEEP * f + deep; val b = DEEP * g + deep
+        var i = 0f; var j = 0f
+        fun along(k: FloatArray, x: Float, o: FloatArray) = (0..2).sumOf { (k[it] * (d[it] - x * o[it])).toDouble() }.toFloat()
+        repeat(8) { i = along(u, j, v).coerceIn(-a, a); j = along(v, i, u).coerceIn(-b, b) }
+        val rest = sqrt((0..2).sumOf { val e = d[it] - i * u[it] - j * v[it]; (e * e).toDouble() }).toFloat()
+        val side = (0.5f * max(sqrt(w * h), sqrt(w2 * h2))).coerceIn(SIDE, 0.3f)
+        return rest / side * 0.8f + (if (a + b > 0) (kotlin.math.abs(i) + kotlin.math.abs(j)) / (a + b) else 0f) * 0.2f
+    }
+
+    /**
+     * 認識が全体を一巡するたびに呼ぶ。[found] は今見つかった物、[inView] は画面の中にあるはずなのに見つからない物。
+     * 誤差に収まる近さの2つが、何度見ても片方しか見つからないなら、1つの物を場所を変えて2回数えたとみなす。
+     * 同時に見つかったことがある2つは、別の物なので、まとめにくくする
+     */
+    fun round(found: Set<Int>, inView: Set<Int>) {
+        val here = all.values.filter { it.id in found || it.id in inView }
+        fun near(a: Spot, b: Spot) = offset(a.at, a.ray, a.far, a.width, a.height, b.at, b.ray, b.far, b.width, b.height) < 1f
+        for (a in here) for (b in here) {
+            if (a === b || all[a.id] == null || all[b.id] == null || a.id !in found) continue
+            if (b.id in found) { if (a.id < b.id) { a.together[b.id] = (a.together[b.id] ?: 0) + 1; b.together[a.id] = a.together[b.id]!! }; continue }
+            if (!near(a, b) || a.decided && b.decided) continue
+            val n = (b.alone[a.id] ?: 0) + 1; b.alone[a.id] = n
+            if (n < ALONE * (1 + 2 * (a.together[b.id] ?: 0))) continue
+            if (b.decided || b.name != null && a.name == null) merge(b, a) else merge(a, b)
+        }
+    }
+
     fun apart(a: Spot, b: Spot) { if (a !== b) { a.apart += b.id; b.apart += a.id } }
 
     /** 同じ物を2つに数えていたら、1つにまとめる */
@@ -266,6 +312,11 @@ class Shelf {
         /** 続けて何回見つからなければ消すか */
         const val GONE = 10
         const val PART_GONE = 3
+        /** 何巡続けて片方しか見つからなければ、まとめるか */
+        const val ALONE = 3
+        /** 奥行きの誤差（カメラからの距離に対する割合）と、横のずれ（m）。模擬実験で決めた（docs/design.md） */
+        const val DEEP = 0.1f
+        const val SIDE = 0.09f
     }
 }
 

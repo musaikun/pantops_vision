@@ -223,6 +223,7 @@ class CountRenderer(
         val seen = now.filter { it.found > 0 }.mapNotNull { i -> shelf.spotOf(i.id)?.let { i.box to it } }
         for (i in seen.indices) for (j in 0 until i) if (seen[i].first.iou(seen[j].first) < 0.3f) shelf.apart(seen[i].second, seen[j].second)
         shelf.tidy()
+        if (vision().roundView == Sweep.FULL) shelf.round(seen.mapTo(HashSet()) { it.second.id }, shelf.missing)
     }
 
     /** 1つの物に付いた枠が2つあれば、よく見えている方だけを出す */
@@ -261,7 +262,7 @@ class CountRenderer(
         measured[item.id] = item.found
         distance += (depth - distance) * 0.2f
         val toShelf = a.pose.inverse()
-        shelf.add(Sighting(item.id, vec(toShelf.transformPoint(center)), vec(toShelf.rotateVector(ray)), w, h, item.name, vision().lookOf(item.id)))
+        shelf.add(Sighting(item.id, vec(toShelf.transformPoint(center)), vec(toShelf.rotateVector(ray)), w, h, item.name, vision().lookOf(item.id), d))
         shelf.spotOf(item.id)?.let { photograph(frame, it, b, level(vec(toShelf.rotateVector(ray)))) }
     }
 
