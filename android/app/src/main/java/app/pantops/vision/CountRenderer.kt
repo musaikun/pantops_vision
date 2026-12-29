@@ -49,6 +49,7 @@ class CountRenderer(
 ) : GLSurfaceView.Renderer {
     @Volatile var session: Session? = null
     val shelf = Shelf()
+    private val parts = Parts(shelf)
     /** 裏側の地図も渡すか */
     @Volatile var withMap = true
     /** 模型を大きく開いている間は、映像の代わりに風景を描く */
@@ -101,7 +102,7 @@ class CountRenderer(
     fun startOver() { anchor?.detach(); clear() }
 
     /** AR を閉じる前に呼ぶ（基準は AR と一緒に消える）。描画が止まっている間だけ、画面のスレッドから呼べる */
-    fun clear() { anchor = null; shelf.clear(); things = emptyList(); surfaces = emptyList(); mappedMs = 0L; mapper.clear(); path = emptyList(); floor = null; measured.clear(); lastPose = null }
+    fun clear() { anchor = null; shelf.clear(); parts.clear(); things = emptyList(); surfaces = emptyList(); mappedMs = 0L; mapper.clear(); path = emptyList(); floor = null; measured.clear(); lastPose = null }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -225,17 +226,19 @@ class CountRenderer(
     private fun tidy(now: List<Shown>) {
         val seen = now.filter { it.found > 0 }.mapNotNull { i -> shelf.spotOf(i.id)?.let { i.box to it } }
         for (i in seen.indices) for (j in 0 until i) if (seen[i].first.iou(seen[j].first) < 0.3f) shelf.apart(seen[i].second, seen[j].second)
+        parts.unbundle(now.map { it.id to it.box })
         shelf.tidy()
         // 拡大して一部だけを見た回は、その範囲だけで比べる
         val view = vision().roundView
         val fresh = now.filter { it.found > 0 && it.found != lastFound[it.id] }.mapNotNullTo(HashSet()) { shelf.spotOf(it.id)?.id }
         lastFound = now.associate { it.id to it.found }
         shelf.round(fresh, missing.filter { (_, b) -> b.top >= view.top && b.bottom <= view.bottom && b.left >= view.left && b.right <= view.right }.mapTo(HashSet()) { it.first })
+        parts.round(now.mapNotNull { i -> shelf.spotOf(i.id)?.let { it to i.box } }.distinctBy { it.first.id } + missing.mapNotNull { (id, b) -> shelf.spot(id)?.let { it to b } }, fresh)
     }
 
     /** 1つの物に付いた枠が2つあれば、よく見えている方だけを出す */
     private fun single(now: List<Shown>): List<Shown> {
-        val best = now.sortedByDescending { it.found }.distinctBy { shelf.spotOf(it.id)?.id ?: -it.id }.mapTo(HashSet()) { it.id }
+        val best = now.filter { !shelf.hushed(it.id) }.sortedByDescending { it.found }.distinctBy { shelf.spotOf(it.id)?.id ?: -it.id }.mapTo(HashSet()) { it.id }
         return now.filter { it.id in best }
     }
 

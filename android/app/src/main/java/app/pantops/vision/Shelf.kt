@@ -76,6 +76,8 @@ class Shelf {
     private val all = LinkedHashMap<Int, Spot>()
     private val bound = HashMap<Int, Int>()        // 追っている物 → 場所
     private val pending = HashMap<Int, Pending>()
+    private val hushed = HashMap<Int, Int>()       // 数えない枠 → 代わりに数えている場所（無ければ 0）
+    private val last = HashMap<Int, Sighting>()
     private var nextId = 1
     /** 画面の中にはっきり入っているはずなのに、今は見つかっていない物 */
     var missing: Set<Int> = emptySet()
@@ -88,9 +90,14 @@ class Shelf {
     fun visible(tracks: Set<Int>) {
         bound.keys.retainAll(tracks)
         pending.keys.retainAll(tracks)
+        last.keys.retainAll(tracks)
+        hushed.entries.removeAll { it.key !in tracks || it.value != 0 && it.value !in all }
     }
 
     fun add(s: Sighting) {
+        // 一部だけでも見えていれば、全体はまだそこにある
+        hushed[s.track]?.let { all[it]?.absent = 0; return }
+        last[s.track] = s
         val own = spotOf(s.track)
         if (own != null) {
             // 追い続けている物は、奥行きが大きくずれても同じ物
@@ -189,7 +196,6 @@ class Shelf {
         if (++spot.absent > PART_GONE) all.remove(spot.id)
     }
 
-    /** 今、別々の枠で並んで見えている2つ */
     /**
      * 2つの測った位置が、同じ物の誤差に収まるか。1 未満なら収まり、0 に近いほど近い。
      * 奥行きの誤差は大きいので、それぞれの見た向きには多めに、横には少しだけずれを許す
@@ -226,6 +232,28 @@ class Shelf {
         }
     }
 
+    /** [spot] は [by] の一部なので、数えるのをやめる。追っている枠も、[by] がある間は数えない */
+    fun absorb(spot: Spot, by: Spot) {
+        for ((track, id) in bound) if (id == spot.id) hushed[track] = by.id
+        bound.values.removeAll { it == spot.id }
+        all.remove(spot.id)
+    }
+
+    /** いくつかの物をまとめて囲んだだけの枠を、数えない */
+    fun hush(track: Int) {
+        val spot = spotOf(track)
+        hushed[track] = 0
+        bound.remove(track); pending.remove(track); last.remove(track)
+        // 中の物が同じ場所に付いていれば、その大きさで測り直す
+        if (spot != null) if (spot.id in bound.values) spot.times = 0 else all.remove(spot.id)
+    }
+
+    /** その枠を最後に測った値 */
+    fun lastOf(track: Int): Sighting? = last[track]
+
+    fun hushed(track: Int) = track in hushed
+
+    /** 今、別々の枠で並んで見えている2つ */
     fun apart(a: Spot, b: Spot) { if (a !== b) { a.apart += b.id; b.apart += a.id } }
 
     /** 同じ物を2つに数えていたら、1つにまとめる */
@@ -275,7 +303,7 @@ class Shelf {
         if (p != null && p.quality > (to.photo?.quality ?: 0f)) to.photo = p
     }
 
-    fun clear() { missing = emptySet(); all.clear(); bound.clear(); pending.clear() }
+    fun clear() { missing = emptySet(); all.clear(); bound.clear(); hushed.clear(); last.clear(); pending.clear() }
 
     fun choose(spot: Spot, name: String) {
         // 推した名前を認めたら、同じ名前と推したほかの物にも付ける
