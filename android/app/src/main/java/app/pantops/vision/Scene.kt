@@ -43,6 +43,12 @@ class Scene {
         }
     }
 
+    /** 形が決まった所か。風景として出すより、多く当たっていること */
+    fun sure(x: Float, y: Float, z: Float) = blocks[key(x, y, z)].let { it != null && it.hits >= 2 * SURE && it.hits >= 2 * it.through }
+
+    /** そこの平均の色（赤・緑・青） */
+    fun colorAt(x: Float, y: Float, z: Float) = blocks[key(x, y, z)]?.let { floatArrayOf(it.r, it.g, it.b) }
+
     fun shown(): Scenery {
         val at = FloatArray(blocks.size * 3); val colors = IntArray(blocks.size)
         var n = 0

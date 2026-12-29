@@ -5,8 +5,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.max
 
-/** 大きく開いた模型の風景に要る物。[phone] より見る人の側は、中が見えるように薄くする */
-class CloudView(val scenery: Scenery, val sight: Sight?, val orbit: Orbit, val phone: Vec3)
+/** 大きく開いた模型の風景に要る物。[real] は、形が決まって実写で見せる所。[phone] より見る人の側は、中が見えるように薄くする */
+class CloudView(val scenery: Scenery, val sight: Sight?, val orbit: Orbit, val phone: Vec3, val real: List<Patch> = emptyList())
 
 /**
  * 風景の点を、大きくて薄い丸にして何重にも重ね、煙のように柔らかくつなげて描く（GL のスレッドで使う）。
@@ -18,6 +18,8 @@ class Cloud {
     private val spread = link(SCREEN, COPY)
     private val buffer = IntArray(1).also { GLES20.glGenBuffers(1, it, 0) }[0]
     private val square = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); rewind() }
+    private var real: Real? = null
+    private var realBroken = false
     private var scenery: Scenery? = null
     private var sight: Sight? = null
     private var count = 0
@@ -25,22 +27,6 @@ class Cloud {
     private val target = IntArray(1); private val picture = IntArray(1); private val depths = IntArray(1)
     private var w = 0
     private var h = 0
-
-    private fun link(vertex: String, fragment: String): Int {
-        val p = GLES20.glCreateProgram(); val ok = IntArray(1)
-        for ((type, src) in listOf(GLES20.GL_VERTEX_SHADER to vertex, GLES20.GL_FRAGMENT_SHADER to fragment)) {
-            val s = GLES20.glCreateShader(type)
-            GLES20.glShaderSource(s, src)
-            GLES20.glCompileShader(s)
-            GLES20.glGetShaderiv(s, GLES20.GL_COMPILE_STATUS, ok, 0)
-            check(ok[0] != 0) { GLES20.glGetShaderInfoLog(s) }
-            GLES20.glAttachShader(p, s)
-        }
-        GLES20.glLinkProgram(p)
-        GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0)
-        check(ok[0] != 0) { GLES20.glGetProgramInfoLog(p) }
-        return p
-    }
 
     /** 描く先を、画面の [SMALL] 分の1の絵にする */
     private fun aim(width: Int, height: Int) {
@@ -70,24 +56,8 @@ class Cloud {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffer)
         if (view.scenery !== scenery || view.sight !== sight) load(view)
-        GLES20.glUseProgram(program)
-        val o = view.orbit
+        depths(view, w, h)
         val scale = minOf(w, h) / 2f * Orbit.FOCUS
-        val near = level(Vec3(o.eye.x - view.phone.x, 0f, o.eye.z - view.phone.z))
-        put("u_Eye", o.eye); put("u_Right", o.right); put("u_Up", o.up); put("u_Into", o.forward); put("u_Phone", view.phone); put("u_Near", near)
-        GLES20.glUniform2f(at("u_Scale"), scale / (w / 2f), scale / (h / 2f))
-        val p = GLES20.glGetAttribLocation(program, "a_At"); val c = GLES20.glGetAttribLocation(program, "a_Color")
-        GLES20.glVertexAttribPointer(p, 3, GLES20.GL_FLOAT, false, STRIDE, 0)
-        GLES20.glVertexAttribPointer(c, 4, GLES20.GL_UNSIGNED_BYTE, true, STRIDE, 12)
-        GLES20.glEnableVertexAttribArray(p); GLES20.glEnableVertexAttribArray(c)
-        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
-        GLES20.glDepthFunc(GLES20.GL_LEQUAL)
-        // 1回目は奥行きだけ。少し奥に書いておき、同じ面の点どうしは混ざり、裏の点は透けないようにする
-        GLES20.glUniform1f(at("u_Behind"), Scene.CELL * 7)
-        GLES20.glUniform1f(at("u_Dot"), Scene.CELL * CORE * scale)
-        GLES20.glColorMask(false, false, false, false)
-        GLES20.glDrawArrays(GLES20.GL_POINTS, 0, count)
-        GLES20.glColorMask(true, true, true, true)
         // 2回目に、透ける丸を重ねる
         GLES20.glUniform1f(at("u_Behind"), 0f)
         GLES20.glUniform1f(at("u_Dot"), Scene.CELL * SPREAD * scale)
@@ -98,9 +68,7 @@ class Cloud {
         // カメラの映像を描く側は、何も設定されていない前提でいる
         GLES20.glDisable(GLES20.GL_BLEND)
         GLES20.glDepthMask(true)
-        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
-        GLES20.glDisableVertexAttribArray(p); GLES20.glDisableVertexAttribArray(c)
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        done()
         // 画面いっぱいに引き伸ばす
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glViewport(0, 0, width, height)
@@ -111,6 +79,43 @@ class Cloud {
         GLES20.glEnableVertexAttribArray(q)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glDisableVertexAttribArray(q)
+        // 形の決まった所は、その上に実写で描く。手前に煙がある所は隠れるように、先に奥行きだけを書く
+        GLES20.glDepthMask(true)
+        GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT)
+        if (view.real.isNotEmpty()) { GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffer); depths(view, width, height); done() }
+        if (realBroken || view.real.isEmpty()) return
+        try {
+            (real ?: Real().also { real = it }).draw(view, width, height)
+        } catch (e: RuntimeException) {
+            // 実写で描けない端末でも、煙の風景は見られるようにする
+            realBroken = true
+            Report.add("実写: ${e.javaClass.simpleName} ${e.message}")
+        }
+    }
+
+    /** 点の奥行きだけを書く。少し奥に書いておき、同じ面の点どうしは混ざり、裏の点は透けないようにする。点の設定は、そのまま次に使える */
+    private fun depths(view: CloudView, width: Int, height: Int) {
+        val o = view.orbit
+        GLES20.glUseProgram(program)
+        aimAt(program, o, width, height)
+        put("u_Phone", view.phone); put("u_Near", level(Vec3(o.eye.x - view.phone.x, 0f, o.eye.z - view.phone.z)))
+        val p = at("a_At", true); val c = at("a_Color", true)
+        GLES20.glVertexAttribPointer(p, 3, GLES20.GL_FLOAT, false, STRIDE, 0)
+        GLES20.glVertexAttribPointer(c, 4, GLES20.GL_UNSIGNED_BYTE, true, STRIDE, 12)
+        GLES20.glEnableVertexAttribArray(p); GLES20.glEnableVertexAttribArray(c)
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDepthFunc(GLES20.GL_LEQUAL)
+        GLES20.glUniform1f(at("u_Behind"), Scene.CELL * 7)
+        GLES20.glUniform1f(at("u_Dot"), Scene.CELL * CORE * minOf(width, height) / 2f * Orbit.FOCUS)
+        GLES20.glColorMask(false, false, false, false)
+        GLES20.glDrawArrays(GLES20.GL_POINTS, 0, count)
+        GLES20.glColorMask(true, true, true, true)
+    }
+
+    private fun done() {
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDisableVertexAttribArray(at("a_At", true)); GLES20.glDisableVertexAttribArray(at("a_Color", true))
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
     }
 
     private fun load(view: CloudView) {
@@ -127,7 +132,7 @@ class Cloud {
         GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, count * STRIDE, b, GLES20.GL_DYNAMIC_DRAW)
     }
 
-    private fun at(name: String) = GLES20.glGetUniformLocation(program, name)
+    private fun at(name: String, point: Boolean = false) = if (point) GLES20.glGetAttribLocation(program, name) else GLES20.glGetUniformLocation(program, name)
     private fun put(name: String, v: Vec3) = GLES20.glUniform3f(at(name), v.x, v.y, v.z)
 
     private companion object {

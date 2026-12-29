@@ -7,8 +7,8 @@ android {
         applicationId = "app.pantops.vision"
         minSdk = 24
         targetSdk = 36
-        versionCode = 34
-        versionName = "0.14.7"
+        versionCode = 35
+        versionName = "0.15.0"
         // 実機は arm64。エミュレータで試すときは -Pabi=x86_64
         ndk { abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a") }
     }

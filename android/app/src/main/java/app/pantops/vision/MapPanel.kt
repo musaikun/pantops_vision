@@ -143,7 +143,7 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         if (s == null || at == null) return
         view = Orbit(at, (heading ?: 0f) + turn, tilt, radius * 2.7f / zoom)
         scale = min(width, height) / 2f
-        if (soft) { onCloud(CloudView(s.scenery, s.sight, view, s.eye)); onScenery(canvas, s); finish(canvas, s, big); return }
+        if (soft) { onCloud(CloudView(s.scenery, s.sight, view, s.eye, s.real)); onScenery(canvas, s, if (s.real.isEmpty()) emptySet() else s.covered); finish(canvas, s, big); return }
         s.floor?.let { ground(canvas, s, it) }
         if (s.scenery.size > 0) { inScenery(canvas, s); finish(canvas, s, big); return }
         trail(canvas, s)
@@ -173,9 +173,18 @@ class MapPanel(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         onScenery(canvas, s)
     }
 
-    private fun onScenery(canvas: Canvas, s: MapState) {
+    /** [covered] は、後ろに実写で見えている物。点だけを付ける */
+    private fun onScenery(canvas: Canvas, s: MapState, covered: Set<Int> = emptySet()) {
         trail(canvas, s)
-        s.things.sortedByDescending { far(it.at) }.forEach { box(canvas, it) }
+        s.things.sortedByDescending { far(it.at) }.forEach { if (it.id in covered) dot(canvas, it) else box(canvas, it) }
+    }
+
+    private fun dot(canvas: Canvas, t: Thing) {
+        if (!put(t.at, quad, 0)) return
+        fill.color = 0x99000000.toInt()
+        canvas.drawCircle(quad[0], quad[1], 6 * dp, fill)
+        fill.color = when { t.ignored -> Color.GRAY; inStock(t.name) -> TrackOverlay.GREEN; else -> t.name?.let(TrackOverlay::colorOf) ?: Color.WHITE }
+        canvas.drawCircle(quad[0], quad[1], 4 * dp, fill)
     }
 
     private fun finish(canvas: Canvas, s: MapState, big: Boolean) {

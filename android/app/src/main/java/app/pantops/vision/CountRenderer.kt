@@ -58,6 +58,7 @@ class CountRenderer(
     private var things = emptyList<Thing>()
     private var surfaces = emptyList<Surface>()
     private var mappedMs = 0L
+    private var covered = emptySet<Int>()
     private val mapper = Mapper()
     private var depthMs = 0L
     private var hasDepth: Boolean? = null
@@ -417,16 +418,18 @@ class CountRenderer(
         val toShelf = a.pose.inverse()
         val eye = vec(toShelf.transformPoint(camera.pose.translation))
         val forward = vec(toShelf.rotateVector(camera.pose.zAxis.let { z -> floatArrayOf(-z[0], -z[1], -z[2]) }))
+        mapper.follow(eye, forward, frame.timestamp)
         if (path.lastOrNull().let { it == null || it.distanceTo(eye) > STEP } && path.size < MAX_STEPS) path = path + eye
         val t = SystemClock.elapsedRealtime()
         // 熱いときは、風景と間取りをゆっくり測る
-        if (t - depthMs > DEPTH_EVERY_MS * (if (vision().hot) 4 else 1) && (hasDepth ?: s.hasDepth.also { hasDepth = it })) { depthMs = t; mapper.scan(frame, camera, toShelf, eye, t) }
+        if (t - depthMs > DEPTH_EVERY_MS * (if (vision().hot) 4 else 1) && (hasDepth ?: s.hasDepth.also { hasDepth = it })) { depthMs = t; mapper.scan(frame, camera, toShelf, eye, t, cloudView != null) { grab(frame)?.keep() } }
         val plan = mapper.plan
         if (t - mappedMs > MAP_EVERY_MS) {
             mappedMs = t
             things = evened(shelf.spots.map {
                 Thing(it.id, it.at, it.width, it.height, it.photo?.facing ?: it.facing, it.label, it.ignored, it.photo?.let { p -> p.cut ?: p.thumb }, it.photo?.tint ?: 0, it.photo?.outline)
             })
+            covered = things.filter { mapper.covers(it.at, it.facing) }.mapTo(HashSet()) { it.id }
             val flat = s.getAllTrackables(Plane::class.java).filter { it.trackingState == TrackingState.TRACKING && it.subsumedBy == null && it.type == Plane.Type.HORIZONTAL_UPWARD_FACING }
                 .map { p ->
                     val out = toShelf.compose(p.centerPose); val xz = p.polygon
@@ -438,7 +441,7 @@ class CountRenderer(
             // 小さな切れ端は、並んで見えるだけなので出さない
             surfaces = flat.filter { f -> areaOf(f.edge) > 0.12f && floor.let { it == null || f.y - it > 0.2f } }.map(::squared)
         }
-        return MapState(things, surfaces, plan.walls, plan.open, floor, now.mapNotNullTo(HashSet()) { shelf.spotOf(it.id)?.id }, path, eye, forward, mapper.scenery, mapper.sight)
+        return MapState(things, surfaces, plan.walls, plan.open, floor, now.mapNotNullTo(HashSet()) { shelf.spotOf(it.id)?.id }, path, eye, forward, mapper.scenery, mapper.sight, mapper.real, covered)
     }
 
     /** 触れた物の場所。認識が続いている物は追跡の番号、途切れた物は負の番号で来る */
